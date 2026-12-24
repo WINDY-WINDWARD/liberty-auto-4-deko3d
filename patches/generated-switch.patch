@@ -1,0 +1,120 @@
+--- a/glue/rexglue-sdk-main/gta4-recomp/generated/gta4_init.h
++++ b/glue/rexglue-sdk-main/gta4-recomp/generated/gta4_init.h
+@@ -64,6 +64,15 @@
+     __imp__##name(ctx, base);                                                       \
+   }                                                                                 \
+   extern "C" void __imp__##name([[maybe_unused]] PPCContext& __restrict ctx, uint8_t* base)
++#elif defined(__GNUC__) && !defined(__clang__)
++// GCC (devkitA64, Nintendo Switch) rejects attributes ahead of extern "C" and
++// drops them silently: the weak alias is never emitted and the link fails with
++// thousands of undefined sub_ symbols. After the declarator it emits both,
++// __imp__ as the entry and the bare name as its weak alias (nfsmw-nx).
++#define DEFINE_REX_FUNC(name)                                  \
++  extern "C" REX_FUNC(name)                                    \
++      __attribute__((alias("__imp__" #name), weak, noinline)); \
++  REX_EXTERN(__imp__##name)
+ #else
+ #define DEFINE_REX_FUNC(name)                                  \
+   __attribute__((alias("__imp__" #name))) REX_WEAK_FUNC(name); \
+@@ -153,6 +162,15 @@
+ #endif
+ 
+ #define REX_RAW_ADDR(x) (base + (u32)(x) + REX_PHYS_HOST_OFFSET(x))
++// PowerPC cache hints (dcbt/dcbtst), emitted by nx/otimizar_codigo_gerado_v18.py and in
++// switch_audio_fast.cpp. On the Switch a PRFM: it never faults and changes no state.
++#if defined(__SWITCH__)
++#define REX_DCBT(x) __builtin_prefetch((const void*)REX_RAW_ADDR(x), 0, 3)
++#define REX_DCBTST(x) __builtin_prefetch((const void*)REX_RAW_ADDR(x), 1, 3)
++#else
++#define REX_DCBT(x) ((void)0)
++#define REX_DCBTST(x) ((void)0)
++#endif
+ 
+ #define REX_LOAD_U8(x) (*(volatile u8*)(base + (u32)(x) + REX_PHYS_HOST_OFFSET(x)))
+ #define REX_LOAD_U16(x) __builtin_bswap16(*(volatile u16*)(base + (u32)(x) + REX_PHYS_HOST_OFFSET(x)))
+@@ -166,6 +184,50 @@
+ #define REX_STORE_U32(x, y) (*(volatile u32*)(base + (u32)(x) + REX_PHYS_HOST_OFFSET(x)) = __builtin_bswap32(y))
+ #define REX_STORE_U64(x, y) (*(volatile u64*)(base + (u32)(x) + REX_PHYS_HOST_OFFSET(x)) = __builtin_bswap64(y))
+ 
++#if defined(__SWITCH__) && defined(REX_GUEST_NONVOLATILE)
++// Nintendo Switch, recompiled game code only (gta4-recomp/CMakeLists.txt sets
++// REX_GUEST_NONVOLATILE on the generated sources): plain guest loads and stores.
++// `volatile` forbids GCC from keeping any guest value in a register or merging
++// accesses, on every one of the game's memory instructions; the audio DSP built
++// this way (switch_audio_fast.cpp) was the first proof. What volatile guaranteed
++// for other threads is kept by the PowerPC barriers (REX_PPC_SYNC/LWSYNC, real
++// fences), the atomics (lwarx/stwcx. as CAS), calls to other files, and
++// REX_LOOP_BARRIER() on every backward jump (nx/otimizar_codigo_gerado.py), so a
++// loop that polls memory reads it again on every iteration. memcpy keeps
++// unaligned guest addresses legal without breaking strict aliasing.
++#undef REX_LOAD_U8
++#undef REX_LOAD_U16
++#undef REX_LOAD_U32
++#undef REX_LOAD_U64
++#undef REX_STORE_U8
++#undef REX_STORE_U16
++#undef REX_STORE_U32
++#undef REX_STORE_U64
++template <typename T>
++static inline __attribute__((always_inline)) T rex_nv_ld(const uint8_t* p) {
++  T v;
++  __builtin_memcpy(&v, p, sizeof(T));
++  return v;
++}
++template <typename T>
++static inline __attribute__((always_inline)) void rex_nv_st(uint8_t* p, T v) {
++  __builtin_memcpy(p, &v, sizeof(T));
++}
++#define REX_NV_PTR(x) (base + (u32)(x) + REX_PHYS_HOST_OFFSET(x))
++#define REX_LOAD_U8(x) (*(const u8*)REX_NV_PTR(x))
++#define REX_LOAD_U16(x) __builtin_bswap16(rex_nv_ld<u16>(REX_NV_PTR(x)))
++#define REX_LOAD_U32(x) __builtin_bswap32(rex_nv_ld<u32>(REX_NV_PTR(x)))
++#define REX_LOAD_U64(x) __builtin_bswap64(rex_nv_ld<u64>(REX_NV_PTR(x)))
++#define REX_STORE_U8(x, y) (*(u8*)REX_NV_PTR(x) = (u8)(y))
++#define REX_STORE_U16(x, y) rex_nv_st<u16>(REX_NV_PTR(x), __builtin_bswap16(y))
++#define REX_STORE_U32(x, y) rex_nv_st<u32>(REX_NV_PTR(x), __builtin_bswap32(y))
++#define REX_STORE_U64(x, y) rex_nv_st<u64>(REX_NV_PTR(x), __builtin_bswap64(y))
++#define REX_LOOP_BARRIER() __asm__ __volatile__("" ::: "memory")
++#else
++// Volatile accesses already re-read memory on every iteration.
++#define REX_LOOP_BARRIER() ((void)0)
++#endif
++
+ #define REX_MEMORY_SIZE 0x100000000ull
+ 
+ //=============================================================================
+@@ -379,6 +441,26 @@
+ 
+ #define REX_CHECK_GLOBAL_LOCK() (ppc_global_lock_depth_ ? u64{0} : u64{0x8000})
+ 
++#if defined(__SWITCH__)
++// Nintendo Switch: no process-wide lock for these sections. Every one of the
++// 50 mfmsr/mtmsrd sections in this title is a single lwarx/stwcx. word update
++// (interlocked add, increment, compare-exchange: D3D refcounts, the audio
++// mixer, job counters) that the CAS emulating stwcx. already makes atomic;
++// on the console, disabling interrupts only kept the core from being
++// preempted, it never excluded other cores. Taking the global recursive mutex
++// here serialised every refcount in the game with the kernel's object table:
++// in the sd_logs19 city profile the main thread spent most of its blocked
++// samples behind it (svcArbitrateLock), with all three cores saturated.
++#define REX_ENTER_GLOBAL_LOCK() \
++  do {                          \
++    ++ppc_global_lock_depth_;   \
++  } while (0)
++
++#define REX_LEAVE_GLOBAL_LOCK() \
++  do {                          \
++    --ppc_global_lock_depth_;   \
++  } while (0)
++#else
+ #define REX_ENTER_GLOBAL_LOCK()                          \
+   do {                                                   \
+     rex::thread::global_critical_region::LockSpinning(); \
+@@ -391,6 +473,7 @@
+     --ppc_global_lock_depth_;                                                               \
+     rex::thread::global_critical_region::mutex().unlock();                                  \
+   } while (0)
++#endif
+ 
+ //=============================================================================
+ // Function Declarations

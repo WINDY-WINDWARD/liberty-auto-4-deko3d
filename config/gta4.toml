@@ -1,0 +1,56 @@
+# GTA IV for Nintendo Switch - production configuration.
+# Renderer: Renut on plume/deko3d (no Vulkan renderer).
+gta4_renderer = "renut"
+
+# Hold the game at 30 frames per second with one extra frame in flight.
+gta4_frame_limit = 30
+gta4_frame_wait_sleep = true
+gta4_extra_frames_in_flight = 1
+gta4_renut_vsync_relaxed = true
+
+# Keep the original population levels.
+gta4_traffic_density_scale = 1.0
+gta4_parked_car_density_scale = 1.0
+gta4_ped_density_scale = 1.0
+gta4_scenario_ped_density_scale = 1.0
+
+# Keep exact stream validation and the proven deko3d tuning.
+banjo_renut_exact_streams = true
+banjo_deko3d_tiled_cache = false
+banjo_deko3d_zcull = true
+banjo_deko3d_depth_compression = true
+banjo_deko3d_vs_outputs = true
+banjo_deko3d_depth_handover = false
+banjo_deko3d_barrier_merge = true
+banjo_deko3d_barrier_lean = true
+
+# Gameplay defaults.
+gta4_audio_reverb = false
+gta4_native_upscaler = "native"
+input_xbox_layout = true
+log_level = "info"
+log_file = "sdmc:/switch/gta4nx/gta4.log"
+log_flush_interval = 5
+
+# Diagnostics stay off in normal play.
+gta4_trace_aspect = false
+gta4_trace_font_selection = false
+renut_memory_report = 0.0
+
+[input_p1]
+a = ""
+b = ""
+x = ""
+y = ""
+lb = ""
+rb = ""
+lt = ""
+rt = ""
+start = ""
+back = ""
+ls = ""
+rs = ""
+up = ""
+down = ""
+left = ""
+right = ""
