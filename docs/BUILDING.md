@@ -1,9 +1,9 @@
 # Building from source
 
 This guide produces `dist/gta4nx.nro` from a fresh clone and your own game
-files. The tested hosts are Debian Linux x86_64 and Windows 10/11 with WSL2
-(Debian). The build runs entirely inside Linux or WSL; it does not depend on
-an AI tool, Visual Studio, PowerShell, or Wine.
+files. The tested host is Debian 13 x86_64, with clones on a Windows drive
+under WSL2 and on Linux ext4 paths. The build runs entirely inside Linux or
+WSL; it does not depend on an AI tool, Visual Studio, PowerShell, or Wine.
 
 ## 1. Prepare the Linux environment
 
@@ -68,8 +68,8 @@ ls /opt/devkitpro/libnx/switch.specs
 ls /opt/devkitpro/tools/bin/nacptool /opt/devkitpro/tools/bin/elf2nro
 ```
 
-`libvulkan.a` (Mesa NVK) is **not** required. This port uses Renut on
-deko3d only and does not link a Vulkan renderer or driver.
+`libvulkan.a` (Mesa NVK) is **not** required. This port runs Renut only on
+deko3d and does not link a Vulkan driver or the old Vulkan renderer plugin.
 
 ## 3. Supply your own game files
 

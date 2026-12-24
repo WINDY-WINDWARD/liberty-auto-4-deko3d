@@ -1,8 +1,13 @@
 # Testing and verification
 
 This page records the checks for repository hygiene and clean-clone builds.
-The supported build hosts are Windows 10/11 with WSL2 (Debian) and native
-Debian Linux on x86_64. macOS is not supported or tested.
+The supported hosts are Windows 10/11 with WSL2 (Debian) and Debian Linux
+x86_64. macOS is not supported or tested.
+
+This release verification ran on Debian 13 x86_64 under WSL2: once with the
+clone on a Windows drive and the work cache on ext4, and once with both the
+clone and work cache on ext4. A separate bare-metal Linux host was not
+available.
 
 ## 1. Repository checks
 
@@ -23,13 +28,13 @@ python3 -m py_compile scripts/*.py
 
 ## 2. Clean-clone build matrix
 
-Test both hosts from a new clone and a new work directory. Do not reuse the
+Test both cases from a new clone and a new work directory. Do not reuse the
 developer cache.
 
 | Case | Host | Repository location | Work directory location |
 |---|---|---|---|
-| WSL | Debian on WSL2, x86_64 | Windows drive (`/mnt/<drive>/...`) | Linux ext4 (`~/.cache/...`) |
-| Linux | Debian Linux, x86_64 | Linux ext4 | Linux ext4 |
+| WSL | Debian 13 x86_64 on WSL2 | Windows drive | Linux ext4 |
+| Linux paths | Debian 13 x86_64 on WSL2 | Linux ext4 | Linux ext4 |
 
 Use your own legal Xbox 360 USA GTA IV disc image and the complete extracted
 Title Update 8 payload (`default.xexp` and the update `*.fxc` files). Do not
@@ -38,7 +43,7 @@ copy game files into git.
 ### Procedure
 
 ```bash
-git clone --no-local <repository> <fresh-clone>
+git clone <repository> <fresh-clone>
 cd <fresh-clone>
 mkdir -p inputs/tu8/shaders
 cp /path/to/game.iso inputs/game.iso
@@ -54,37 +59,74 @@ python3 scripts/verify_repo.py
 Notes:
 
 - The ISO can be a symbolic link at `inputs/game.iso`.
+- For an extracted disc, pass `--game-dir /path/to/extracted` instead of
+  placing `game.iso` in `inputs/`.
 - `prepare_inputs.py` scans the Title Update directory recursively for
   `default.xexp` and `*.fxc`. The documented `inputs/tu8/` layout works.
+- `scripts/build.sh` calls `setup.sh` and `prepare_inputs.py` on the first
+  run. The manual sequence (`setup.sh`, `prepare_inputs.sh`, `build.sh`) also
+  works.
 - On WSL the clone can stay on the Windows drive. Keep `GTA4_WORK_DIR` on the
   Linux file system.
 
 ### Expected output
 
-The build log must show these milestones:
+The build and state logs in the work directory must show these milestones:
 
 1. `Setup complete` with the pinned upstream commit.
 2. `Inputs ready` with `1435 shaders`.
 3. `containers: 1435 unique` and `SPIR-V files: 1435`.
-4. `deko3d_shader_package: 1435 shaders`.
+4. `deko3d_shader_package: 1435 shaders` in
+   `state/deko3d_shader_package.log`.
 5. `Build complete` and a `dist/gta4nx.nro` file of about 48 MB.
 6. `dist/gta4.toml` is byte-identical to `config/gta4.toml`.
+
+The deko3d GLSL package SHA-256 must be
+`d3ca555f401c551757ecd879b593c2f5605c88aa81b47c805ea7c8241258b93b`
+(1,356,728 bytes).
+
+Check the link line in the prepared work tree (`build/build.ninja`). It must
+contain `libdeko3d.a` and `libplume.a`, and must not contain `libvulkan.a` or
+`libnvk.a`. The upstream plume and LSFG archives compile generic Vulkan
+helper objects, but the Renut path does not initialize them and no Vulkan
+driver archive is linked.
 
 Run `verify_repo.py` again after the build. It must still print `OK`.
 
 ## 3. Observed clean-clone results
 
-Results from the release verification on 2026-12-24 (UTC):
+Results from the release verification on 2026-12-24 (UTC). Host versions:
+Debian 13 (trixie), kernel 6.18.33.2-microsoft-standard-WSL2, CMake 3.31.6,
+Clang 19.1.7, devkitA64 15.2.0, Python 3.13.5, zstd 1.5.7. Code commit:
+`3c3fa3c76a3b0520829fec453964a3196334466e`.
 
-| Case | Host / versions | Code commit | Setup | Prepare | Build | NRO size | NRO SHA-256 |
-|---|---|---|---|---|---|---|---|
-| WSL | Debian WSL2, CMake 3.31.6, Clang 19.1.7, devkitA64 15.2.0 | `PENDING` | `PENDING` | `PENDING` | `PENDING` | `PENDING` | `PENDING` |
-| Linux | `PENDING` | `PENDING` | `PENDING` | `PENDING` | `PENDING` | `PENDING` | `PENDING` |
+| Case | Setup | Prepare | Build | Total | NRO size | NRO SHA-256 |
+|---|---:|---:|---:|---:|---:|---|
+| WSL (repo on Windows drive) | 946 s | 552 s | 1336 s | 2834 s | 48,294,721 | `cc9c6954b7cacdd040080c560476667e1dec577dcb1c742e448d30e4e3262ae3` |
+| Linux ext4 paths (single `build.sh`) | 883 s | 371 s | 1270 s | 2524 s | 48,298,817 | `996bfb23e257b97ae023bd3ae6c7f487e239cdd1e73cee41456c8406a523f0eb` |
 
-Config SHA-256 (`dist/gta4.toml`): `PENDING`
+Config SHA-256 (`dist/gta4.toml`):
+`dec6831c5c82c333c9d17ce83362177fbf87aaeab6092988398796f7fcf6f41c`
 
-The shader package hash must match for both hosts. The NRO must not contain a
-Vulkan driver archive.
+Verified on both cases:
+
+- the WSL case used the documented `inputs/` auto-discovery and the manual
+  `setup.sh` / `prepare_inputs.sh` / `build.sh` sequence;
+- the Linux ext4 case used one `scripts/build.sh --game-dir ... --tu8 ...`
+  invocation with an extracted disc directory and a combined Title Update
+  directory;
+- both produced 1,435 shader containers, 1,435 SPIR-V files, and the same
+  shader package hash;
+- `verify_repo.py` passed after each build;
+- `dist/gta4.toml` matched `config/gta4.toml` byte for byte.
+
+NRO sizes and hashes are not identical across hosts. The binary embeds
+absolute source paths from `__FILE__`, so the work-directory path changes the
+read-only data and alignment. The functional code path is the same.
+
+Console test status: build verification passed on both cases. A console test
+of this commit is pending because the console FTP port was unreachable during
+the verification window.
 
 ## 4. Install and console test
 

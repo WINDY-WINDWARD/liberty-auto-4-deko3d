@@ -93,8 +93,13 @@ The Switch target is Renut only:
 - Renut uses plume's deko3d backend.
 - The old gta4-native Vulkan plugin and the legacy gta4_deko3d target are not
   built. The SDK's Switch target no longer links `rex::nvk`, and setup does
-  not require Mesa NVK.
-- The startup NRO links Renut, deko3d, and the static runtime only.
+  not require Mesa NVK or `libvulkan.a`.
+- `gta4_renderer = "renut"` selects plume's deko3d backend. Upstream plume
+  and LSFG static archives still compile their generic Vulkan helper objects,
+  but the link line contains no `libvulkan.a` or NVK driver, and the Renut
+  path never initializes those helpers.
+- The startup NRO links Renut, plume's deko3d backend, libnx deko3d, and the
+  static runtime.
 
 The game still needs the normal Switch runtime for input, audio, SD access,
 and NRO packaging. ReXGlue's runtime is compiled with Switch platform sources

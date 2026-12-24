@@ -21,7 +21,8 @@ outside git.
 ## What this port changes
 
 - **Renderer:** Renut's Direct3D-level renderer on plume's deko3d backend.
-  The Switch target links no Vulkan renderer and no Vulkan driver.
+  The Switch build selects Renut only. It does not build the old Vulkan
+  renderer plugin and does not link the Mesa NVK Vulkan driver.
 - **No stutter from shader compilation:** all game shaders are translated ahead
   of time, packaged into the NRO, and compiled into the console shader cache at
   startup. A progress bar shows the startup work. Gameplay does not compile
@@ -41,7 +42,7 @@ macOS is not supported or tested in this release.
 ## Requirements
 
 1. **Operating system:** Windows 10/11 with WSL2 (Debian or Ubuntu), or a
-   native Linux distribution (tested on x86_64 Debian).
+   Linux distribution (Debian 13 x86_64 tested, including ext4-only paths).
 2. **Game data you own:**
    - Xbox 360 **USA** disc image of Grand Theft Auto IV (base version
      0.0.0.5; the build checks its SHA-256);
