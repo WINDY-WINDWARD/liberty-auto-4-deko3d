@@ -36,8 +36,10 @@ MARK = "// gta4nx-optimized-v2\n"
 def hooked_names(root, recomp):
     sources = [
         os.path.join(recomp, "src"),
+        os.path.join(recomp, "renut"),
         os.path.join(root, "glue", "rexglue-sdk-main", "src"),
         os.path.join(root, "glue", "rexglue-sdk-main", "include"),
+        os.path.join(root, "thirdparty", "renut"),
         os.path.join(recomp, "gta4_config.toml"),
         os.path.join(recomp, "gta4_manifest.toml"),
         os.path.join(recomp, "CMakeLists.txt"),
