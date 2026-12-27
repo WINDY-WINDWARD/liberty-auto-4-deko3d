@@ -7,3 +7,16 @@ __pycache__/
 *.pyo
 .DS_Store
 Thumbs.db
+
+# Extra safety: ignore local game files, keys, caches, and build artifacts.
+*.iso
+*.xex
+*.xexp
+*.rpf
+*.nro
+*.elf
+*.log
+*.ppm
+aes_key.bin
+deko3d_shaders.bin
+pipeline_list.bin

@@ -89,8 +89,8 @@ All generated files are game-derived and stay outside git:
 | Package include | `upstream/.../renut_shaders/deko3d_glsl_switch.cpp` | `.incbin` reference to the package. |
 
 The `aes_key.bin` extraction uses a marker pattern in the user's own base XEX
-image. No key, key hash, patched executable, or container is committed to this
-repository.
+image. No game RPF key, RPF key hash, patched executable, or container is
+committed to this repository.
 
 ## Verifying inputs yourself
 

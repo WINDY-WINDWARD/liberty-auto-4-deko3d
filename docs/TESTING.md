@@ -124,9 +124,22 @@ NRO sizes and hashes are not identical across hosts. The binary embeds
 absolute source paths from `__FILE__`, so the work-directory path changes the
 read-only data and alignment. The functional code path is the same.
 
-Console test status: build verification passed on both cases. A console test
-of this commit is pending because the console FTP port was unreachable during
-the verification window.
+### Hook-fix rebuild
+
+After the initial matrix, commit `0a4559b` fixed
+`scripts/optimize_generated.py` so Direct3D hook addresses defined in the
+Renut sources are not rewritten into direct calls. The prepared inputs were
+regenerated with `prepare_inputs.sh --force` (372.6 s, 1,435 shaders, the
+same shader package hash), and `scripts/build.sh` rebuilt the NRO. The
+resulting NRO is 48,294,721 bytes with SHA-256
+`576a456381fd734b2127780fbf0e1eafdbccffd0bbc97d5a69c415b2cd0024fd`.
+`verify_repo.py` passed after the rebuild. The full clean-clone matrix above
+was run on the preceding commit and should be rerun for a new release tag.
+
+Console test status: clean-clone build verification passed. A black-screen
+failure on the earlier build was traced to the hook-rewrite bug above. The
+fixed NRO was deployed, but hardware confirmation was not available before
+publication. A black or corrupted screen remains a failure.
 
 ## 4. Install and console test
 
