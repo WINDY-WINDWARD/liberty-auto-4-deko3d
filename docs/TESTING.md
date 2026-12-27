@@ -155,9 +155,16 @@ The first console test showed that the bridge was compiled only into the
 unused `rex::ui::deko3d::Deko3DPresenter`; Renut presents through
 `renut_engine/gpu/backend/present.cpp`. The bridge now lives in
 `overlay/thirdparty/renut/renut_engine/gpu/backend/` and hooks Renut's
-present path. NRO SHA-256 `770b5606f2a3a96857f1dbfec2dafff17e308fb839b9147a6f61c90a49a1c652`
-was deployed for a second hardware test. Frame generation on console
-hardware is not yet verified.
+present path.
+
+The next build (NRO SHA-256 `770b5606f2a3a96857f1dbfec2dafff17e308fb839b9147a6f61c90a49a1c652`)
+crashed at startup when LSFG first activated. The crash report showed
+`std::thread::detach()` throwing `std::system_error: Function not
+implemented` (the Switch C++ runtime does not implement that call). The
+bridge now creates its present worker with libnx `threadCreate` / `threadStart`.
+NRO SHA-256 `94057bf8c95e7ac4d4bd22956ab66544529541c63178c742c007bfcab20c2161`
+was deployed for a third hardware test. Frame generation on console hardware
+is not yet verified.
 
 ## 4. Install and console test
 

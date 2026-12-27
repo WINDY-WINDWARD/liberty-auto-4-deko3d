@@ -436,7 +436,11 @@ struct State {
   bool busy[2]{};
   bool active = false;
   int interval_now = 1;
+#if REX_PLATFORM_SWITCH
+  Thread present_thread{};
+#else
   std::thread present_thread;
+#endif
 };
 
 State g_state;
@@ -529,6 +533,12 @@ void PresentWorker() {
   }
 }
 
+#if REX_PLATFORM_SWITCH
+void PresentThreadEntry(void*) {
+  PresentWorker();
+}
+#endif
+
 void EnsurePresentThread(DkDevice dev) {
   State& st = g_state;
   if (st.present_queue) return;
@@ -541,8 +551,19 @@ void EnsurePresentThread(DkDevice dev) {
   st.present_cmd = dkCmdBufCreate(&cm);
   st.present_commands = std::make_unique<Block>(
       dev, 2 * 64 * 1024, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached);
+#if REX_PLATFORM_SWITCH
+  // std::thread::detach() is not implemented by the libnx toolchain runtime
+  // (pthread_detach fails with ENOSYS), so use a libnx worker thread directly.
+  const Result rc = threadCreate(&st.present_thread, PresentThreadEntry, nullptr, nullptr,
+                                 64 * 1024, 0x2C, -2);
+  if (R_FAILED(rc)) {
+    throw std::runtime_error("LSFG present thread create failed");
+  }
+  threadStart(&st.present_thread);
+#else
   st.present_thread = std::thread(PresentWorker);
   st.present_thread.detach();
+#endif
 }
 
 }  // namespace
