@@ -15,6 +15,7 @@ Thumbs.db
 *.rpf
 *.nro
 *.elf
+*.nsp
 *.log
 *.ppm
 aes_key.bin

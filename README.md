@@ -114,7 +114,9 @@ WSL the cache is on the fast Linux file system even when the repo is on a
 Windows drive.
 
 Install the NRO and config on your SD card as described in
-[docs/INSTALL.md](docs/INSTALL.md).
+[docs/INSTALL.md](docs/INSTALL.md). To add a Home Menu icon that launches the
+NRO, follow the optional forwarder NSP steps in
+[docs/INSTALL.md](docs/INSTALL.md#optional-home-menu-forwarder-nsp).
 
 ## Project status
 

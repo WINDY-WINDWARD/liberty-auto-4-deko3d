@@ -58,6 +58,75 @@ Episode DLC (The Lost and Damned, The Ballad of Gay Tony) is optional. The base
 game does not require it to boot. This release does not promise an automatic
 Switch installer flow for DLC; use only content you legally own.
 
+## Optional: Home Menu forwarder (NSP)
+
+A forwarder NSP adds a `Liberty Auto 4` icon to the HOME Menu. It does not
+contain the NRO or game data. It only launches the existing file at:
+
+```text
+sdmc:/switch/gta4nx/gta4nx.nro
+```
+
+Keep the NRO at that exact path. When you update `gta4nx.nro`, the installed
+forwarder uses the new file without rebuilding the NSP. The forwarder also
+needs `gta4.toml` beside the NRO, as in the normal installation.
+
+Use your own 256x256 icon that you have the right to use. Do not use Rockstar
+artwork or other game assets in a shared forwarder NSP. Never commit an NSP to
+this repository.
+
+### Option 1: Generate on the console (recommended)
+
+The on-console tool needs no `prod.keys` file and can install the NSP directly.
+
+1. Download `switch-nsp-forwarder.nro` version 0.0.8 or newer from
+   [TooTallNate/switch-nsp-forwarder releases](https://github.com/TooTallNate/switch-nsp-forwarder/releases).
+2. Copy it to `sd:/switch/switch-nsp-forwarder.nro`.
+3. Open the Homebrew Menu in full-memory mode. On Atmosphère, hold `R` while
+   starting an installed game from the HOME Menu to redirect to the Homebrew
+   Menu. Do not start the generator from the Album applet.
+4. Run `switch-nsp-forwarder.nro`.
+5. Select `sdmc:/switch/gta4nx/gta4nx.nro` from the app list or file picker.
+6. Set:
+   - **Title:** `Liberty Auto 4`
+   - **Author / Publisher:** `WINDY-WINDWARD`
+   - **Version:** `0.1.0`
+   - **Icon:** the default or your own 256x256 image
+7. Choose **Generate**. Version 0.0.5 and newer can install the NSP directly
+   from the success page. Select **Install**.
+8. Return to the HOME Menu and start the new **Liberty Auto 4** icon.
+
+If you use an older version, copy the generated `.nsp` to the SD card and
+install it with a title manager that accepts unsigned homebrew NSPs. After
+launch, pressing `+` in a forwarded NRO returns to the HOME Menu in version
+0.0.8 and newer.
+
+### Option 2: Generate in a desktop browser
+
+The web generator runs in the browser and requires your own console
+`prod.keys` file. Do not share or commit that file.
+
+1. Open [nsp-forwarder.n8.io](https://nsp-forwarder.n8.io/).
+2. Keep the **NRO Forwarder** tab selected.
+3. Click **Click to select NRO or image file** and select your built
+   `dist/gta4nx.nro` (or a 256x256 icon image).
+4. Enter these values:
+   - **App Title:** `Liberty Auto 4`
+   - **Publisher:** `WINDY-WINDWARD`
+   - **NRO Path:** `/switch/gta4nx/gta4nx.nro`
+   - **Prod Keys:** your own `prod.keys` file
+5. Open **Advanced Mode** to set **Version** to `0.1.0` and confirm the
+   **Title ID** is 16 hexadecimal digits and not all zeros. Click **Random**
+   if it is empty or zero. Do not reuse a Title ID from a retail game.
+6. Click **Generate NSP**. The browser downloads
+   `Liberty Auto 4 [title-id].nsp`.
+7. Copy the `.nsp` to your SD card. Install it with a title manager that
+   accepts unsigned homebrew NSPs.
+8. Return to the HOME Menu and start the new **Liberty Auto 4** icon.
+
+If the icon does not appear or the launch fails, confirm that
+`sd:/switch/gta4nx/gta4nx.nro` exists with that exact spelling and case.
+
 ## What happens at startup
 
 1. Your `gta4.toml` is loaded.
