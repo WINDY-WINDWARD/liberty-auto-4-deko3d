@@ -141,11 +141,13 @@ through the game's installer if you own them (see [INSTALL.md](INSTALL.md)).
 
 ### `Lossless.dll`
 
-Not required and not used by this Renut/deko3d build. Some unrelated LSFG
-frame-generation code exists in upstream trees, but it needs a user-supplied
-`Lossless.dll` at `sdmc:/config/lsfg/Lossless.dll` and is not part of this
-port's render path or configuration. Never fetch or commit that DLL from this
-repository.
+Not required to build or start the game. It is optional input for LSFG-Deko3D
+frame generation. The host tool (`scripts/prepare_lsfg.sh`) reads your own
+Lossless Scaling DLL and writes shader caches for the console. It accepts
+Lossless Scaling 3.2.2 and older DLLs (SPIR-V) and 3.3 and newer DLLs (DXBC).
+The DLL itself is not copied to the console or committed to this repository.
+The generated cache is user data and is not committed either. See
+[INSTALL.md](INSTALL.md#optional-frame-generation-lsfg-deko3d).
 
 ## Re-preparing
 

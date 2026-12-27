@@ -26,6 +26,9 @@ from source; their licenses remain in their own directories.
 | [zstd](https://github.com/facebook/zstd) | Shader package compression and build | BSD-3-Clause / GPL-2.0 dual |
 | [XXH3 / xxHash](https://github.com/Cyan4973/xxHash) | Shader container hashing | BSD-2-Clause |
 | [fmt](https://github.com/fmtlib/fmt) | Formatting | MIT |
+| [lsfg-deko3d](https://github.com/NaGaa95/Cemu-nx) (PalindromicBreadLoaf) | LSFG cache format and deko3d runtime subset under `overlay/thirdparty/lsfg-deko3d` | GPL-3.0-or-later (see `overlay/thirdparty/lsfg-deko3d/LICENSE`) |
+| [megabonk-nx](https://github.com/BanhMi93P/megabonk-nx) / nfsmw-nx contributors (StevensND, Bánh Mì) | LSFG host preparation: DXBC to SPIR-V, SPIR-V to GLSL, and uam compile glue under `scripts/native/lsfg_prepare` | GPL-3.0-or-later |
+| Lossless Scaling (THS) | Optional user-supplied `Lossless.dll` for frame-generation cache preparation | Separate commercial product; not included |
 
 Other bundled libraries and tools in the upstream tree carry their own
 licenses. See the fetched upstream files and submodule directories.

@@ -26,7 +26,17 @@ banjo_deko3d_barrier_lean = true
 
 # Gameplay defaults.
 gta4_audio_reverb = false
+# Renut/deko3d draws at 1280x720 and presents with a linear blit. This key is
+# for the native Vulkan renderer only and stays native here.
 gta4_native_upscaler = "native"
+
+# Optional LSFG-Deko3D frame generation. Needs a cache prepared from your own
+# Lossless Scaling DLL; see docs/INSTALL.md. Mode 0 is off.
+deko3d_lsfg_mode = 0
+# deko3d_lsfg_performance = true
+# deko3d_lsfg_flow = 4
+# deko3d_lsfg_max_height = 720
+
 input_xbox_layout = true
 log_level = "info"
 log_file = "sdmc:/switch/gta4nx/gta4.log"

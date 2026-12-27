@@ -52,6 +52,9 @@ configuration, and documentation only.
 - **Own your inputs:** the build applies Title Update 8, generates recompiled
   C++ from your own executable, translates your own shader containers, and
   extracts the RPF key from your own files.
+- **Optional frame generation:** LSFG-Deko3D is off by default. Cache files
+  can be prepared from your own Lossless Scaling DLL (3.2.2 or older, or 3.3
+  and newer). It adds latency and is not an upscaler.
 - **Portable tooling:** the same Bash/Python workflow runs in WSL2 or native
   Linux. No IDE, AI service, PowerShell, Visual Studio, Wine, or prebuilt host
   binary is required.
@@ -163,8 +166,9 @@ docs/                      Building, inputs, installation, architecture, tests
   used to read your own executable.
 - **Optional items.** Episode DLC (TLAD/TBOGT), custom font atlases, custom
   button prompts, and `Lossless.dll` are not included. `Lossless.dll` belongs
-  to Lossless Scaling and is not needed for this Renut build. See
-  [docs/INPUTS.md](docs/INPUTS.md).
+  to Lossless Scaling. It is only needed to prepare optional frame-generation
+  caches on your PC. See [docs/INPUTS.md](docs/INPUTS.md) and
+  [docs/INSTALL.md](docs/INSTALL.md#optional-frame-generation-lsfg-deko3d).
 - **No console keys or piracy tools.** This repository never asks for console
   keys, Nintendo certificates, or game downloads.
 

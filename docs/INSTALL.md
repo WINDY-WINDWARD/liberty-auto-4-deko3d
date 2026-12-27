@@ -127,6 +127,55 @@ The web generator runs in the browser and requires your own console
 If the icon does not appear or the launch fails, confirm that
 `sd:/switch/gta4nx/gta4nx.nro` exists with that exact spelling and case.
 
+## Optional: Frame generation (LSFG-Deko3D)
+
+The Renut/deko3d path can interpolate one extra frame with LSFG. This is
+optional and is off in the default config (`deko3d_lsfg_mode = 0`). It is not
+an upscaler. It does not raise the 1280x720 render resolution.
+
+The game needs a shader cache prepared from your own purchased copy of
+Lossless Scaling. This repository contains neither the DLL nor the cache. The
+preparer accepts Lossless Scaling 3.2.2 and older DLLs (SPIR-V) and 3.3 and
+newer DLLs (DXBC, translated on the PC to the LSFG 3.1 shader network; the
+LSFG 4.0 model is not used). The conversion runs on the host PC, not on the
+console.
+
+1. On the PC, run:
+
+   ```bash
+   bash scripts/prepare_lsfg.sh
+   ```
+
+   If your `Lossless.dll` is not in the default WSL Steam path, pass
+   `--dll "/mnt/c/path/to/Lossless.dll"`. The script builds the host tool on
+   first use and writes `dist/lsfg/Cache/Deko3D/Performance` and
+   `dist/lsfg/Cache/Deko3D/Quality`.
+2. Copy `dist/lsfg/Cache/Deko3D` to `sdmc:/config/lsfg/Cache/Deko3D` on the SD
+   card. The final files are
+   `sdmc:/config/lsfg/Cache/Deko3D/Performance/manifest.bin` and `*.dksh`.
+3. Add these lines to `gta4.toml`:
+
+   ```toml
+   deko3d_lsfg_mode = 1            # 30 -> 60 (2 = 25 -> 50, 3 = 20 -> 40)
+   deko3d_lsfg_performance = true  # true: Performance cache; false: Quality
+   deko3d_lsfg_flow = 4            # keep the value used by the preparer
+   deko3d_lsfg_max_height = 720
+   ```
+
+   Keep `gta4_frame_limit = 30`. Restart the game after you change these keys.
+4. If you change `deko3d_lsfg_flow`, regenerate the cache with the same
+   `--flow` value. Keep `deko3d_lsfg_performance` matched to the cache folder.
+
+If the cache is missing or does not match the config (for example, the
+Performance/Quality choice or flow value), the game logs a warning and keeps
+real frames. You can also put the cache under
+`sdmc:/switch/gta4nx/lsfg/Cache/Deko3D` or change the root with
+`deko3d_lsfg_folder`.
+
+Frame generation adds input latency and can show motion artifacts. At stock
+clocks, start with the Performance cache. Never commit `Lossless.dll` or the
+prepared cache to this repository.
+
 ## What happens at startup
 
 1. Your `gta4.toml` is loaded.

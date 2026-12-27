@@ -81,7 +81,7 @@ You need:
 | Title Update 8 (`default.xexp` + `shaders/`) | Yes | Extracted TU 0.0.8.5 directory. The build checks the XEXP SHA-256 and needs the update's `.fxc` files for all 1,435 shaders. |
 | TLAD / TBOGT DLC | No | Optional for console play, not used by build-time codegen. |
 | Font atlases, button prompts | No | Optional user-supplied extras in `inputs/assets/`. |
-| `Lossless.dll` | No | Not used by this Renut build; never shipped here. |
+| `Lossless.dll` | No | Optional input for LSFG frame-generation cache preparation on the PC; never shipped here. |
 
 Put the files in the ignored `inputs/` directory:
 
@@ -129,6 +129,11 @@ bash scripts/prepare_inputs.sh --iso inputs/game.iso --tu8 inputs/tu8
 bash scripts/build.sh
 ```
 
+`scripts/setup.sh` also builds the host LSFG cache preparer (`lsfg-prep`).
+Optional frame generation caches are prepared separately with
+`bash scripts/prepare_lsfg.sh`. See
+[INSTALL.md](INSTALL.md#optional-frame-generation-lsfg-deko3d).
+
 ### Rebuilds
 
 - `prepare_inputs.py` writes `~/.cache/liberty-auto-4-deko3d/state/inputs-ok`.
@@ -149,7 +154,7 @@ Linux. Override it with `GTA4_WORK_DIR=/some/fast/path`. It contains:
 
 ```text
 upstream/       pinned upstream + overlay + generated files (never commit)
-tools/          built host tools and liblzxdelta.so
+tools/          built host tools, liblzxdelta.so, and lsfg-prep
 build/          CMake build tree and gta4nx.nro
 state/          logs, patched executable, ready stamps
 game/           extracted ISO when an ISO was supplied

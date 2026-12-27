@@ -141,6 +141,17 @@ failure on the earlier build was traced to the hook-rewrite bug above. The
 fixed NRO was deployed, but hardware confirmation was not available before
 publication. A black or corrupted screen remains a failure.
 
+### LSFG-Deko3D host preparation
+
+`scripts/prepare_lsfg.sh` was run against a Steam Lossless Scaling 3.3.0.0
+`Lossless.dll` (6,267,904 bytes, DXBC only, no SPIR-V resources). The host tool
+translated the DXBC shaders and compiled 25 compute shaders for the
+Performance and Quality chains with default quarter-flow settings. The cache
+loader from `overlay/thirdparty/lsfg-deko3d` accepted both caches for
+1280x720 (`Performance`: 25 passes, 167 images; `Quality`: 25 passes, 268
+images). This checks host preparation and cache loading only. Frame generation
+on console hardware is not yet verified.
+
 ## 4. Install and console test
 
 Deploy the NRO and config as described in [INSTALL.md](INSTALL.md). Replace

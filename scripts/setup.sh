@@ -78,7 +78,7 @@ chmod +x "$TOOLS/dxc"
 say "Apply pinned dependency patches"
 python3 "$UPSTREAM/tools/setup_repo.py" --root "$UPSTREAM" --prepare-only
 
-say "Build host tools (SPIRV-Cross, uam, XenosRecomp, rexglue, extract-xiso, lzxdelta)"
+say "Build host tools (SPIRV-Cross, uam, XenosRecomp, rexglue, extract-xiso, lzxdelta, lsfg-prep)"
 HOST="$TOOLS/host"
 rm -rf "$HOST"
 mkdir -p "$HOST"
@@ -128,6 +128,9 @@ MSPACK="$UPSTREAM/glue/rexglue-sdk-main/thirdparty/libmspack/libmspack/mspack"
 clang -shared -fPIC -O2 -I"$MSPACK" -I"$ROOT/scripts/native" \
   "$ROOT/scripts/native/lzxdelta.cpp" "$MSPACK/lzxd.c" "$MSPACK/system.c" \
   -o "$TOOLS/liblzxdelta.so"
+
+say "Build host LSFG cache preparer"
+bash "$ROOT/scripts/build_lsfg_prep.sh"
 
 printf '%s\n' "$UPSTREAM_PIN" > "$WORK/state/setup-ok"
 rm -f "$WORK/state/inputs-ok"
