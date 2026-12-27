@@ -194,6 +194,19 @@ NRO SHA-256 `8140c6a9255216d3794a88166bd5eee8ef0b5584968b0e5ec03decd0ca23face`
 (48,380,737 bytes) was deployed for a fifth hardware test. Frame generation
 on console hardware is not yet verified.
 
+## 5. On-screen FPS display
+
+The NRO draws an FPS counter with the SDK's ImGui overlay when
+`sdmc:/switch/gta4nx/fps_overlay.flag` exists. It shows the shown frame rate
+and, when LSFG is active, the real frame rate below it. The Ultrahand package
+`/switch/.packages/LSFG/package.ini` has a `GTA4 FPS Overlay` option that
+creates or deletes this flag file while the game is running. The package's
+GTA IV frame generation and quality options now write `deko3d_lsfg_mode` and
+`deko3d_lsfg_performance`.
+
+NRO SHA-256 `0afdf1e2d6a3be78e0f4f97ed798fe97cbaa1c4de28a88d9696ec202e8bf3be0`
+(48,380,737 bytes) was deployed with the FPS overlay and package change.
+
 ## 4. Install and console test
 
 Deploy the NRO and config as described in [INSTALL.md](INSTALL.md). Replace

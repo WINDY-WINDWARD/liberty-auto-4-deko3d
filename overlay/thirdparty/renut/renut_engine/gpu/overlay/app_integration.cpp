@@ -5,14 +5,18 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <functional>
 #include <thread>
 #include <utility>
 
+#include <imgui.h>
 #include <rex/runtime.h>
+#include <rex/ui/imgui_dialog.h>
 #include <rex/ui/imgui_drawer.h>
 #include <rex/ui/windowed_app_context.h>
 
+#include "renut_engine/gpu/backend/lsfg_deko3d_bridge.h"
 #include "renut_engine/gpu/backend/native_window.h"
 #include "renut_engine/gpu/log.h"
 #include "renut_engine/gpu/overlay/overlay_drawer.h"
@@ -23,10 +27,92 @@ namespace renut::gpu {
 
 namespace {
 
+// On-screen FPS counter, shown while /switch/gta4nx/fps_overlay.flag exists.
+// The rate of presented swap images comes from the LSFG present worker when
+// it is active, and the real frame rate comes from Video::PresentCount.
+class FpsOverlayDialog : public rex::ui::ImGuiDialog {
+public:
+  explicit FpsOverlayDialog(rex::ui::ImGuiDrawer *drawer) : ImGuiDialog(drawer) {}
+
+protected:
+  void OnDraw(ImGuiIO &io) override {
+    if (io.DisplaySize.x <= 0.0f || io.DisplaySize.y <= 0.0f)
+      return;
+    const uint64_t real_count = Video::PresentCount();
+    const uint64_t shown_count = lsfg_bridge::PresentedCount();
+    const bool lsfg_on = lsfg_bridge::Active();
+    const auto now = std::chrono::steady_clock::now();
+    if (!started_) {
+      started_ = true;
+      start_ = now;
+      last_real_ = real_count;
+      last_shown_ = shown_count;
+    } else {
+      const double dt = std::chrono::duration<double>(now - start_).count();
+      if (dt >= 0.4) {
+        real_fps_ = double(real_count - last_real_) / dt;
+        shown_fps_ = lsfg_on ? double(shown_count - last_shown_) / dt : real_fps_;
+        last_real_ = real_count;
+        last_shown_ = shown_count;
+        start_ = now;
+      }
+    }
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 20.0f, 20.0f), ImGuiCond_Always,
+                            ImVec2(1.0f, 0.0f));
+    ImGui::SetNextWindowBgAlpha(0.55f);
+    constexpr ImGuiWindowFlags kFlags =
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+        ImGuiWindowFlags_NoNav;
+    if (ImGui::Begin("##gta4_fps", nullptr, kFlags)) {
+      ImGui::SetWindowFontScale(1.6f);
+      if (lsfg_on) {
+        ImGui::Text("FPS %.1f", shown_fps_);
+        ImGui::Text("real %.1f", real_fps_);
+      } else {
+        ImGui::Text("FPS %.1f", real_fps_);
+      }
+    }
+    ImGui::End();
+  }
+
+private:
+  bool started_ = false;
+  uint64_t last_real_ = 0, last_shown_ = 0;
+  double real_fps_ = 0.0, shown_fps_ = 0.0;
+  std::chrono::steady_clock::time_point start_{};
+};
+
+void UpdateFpsDialog(rex::ui::ImGuiDrawer *drawer) {
+  if (!drawer)
+    return;
+  static FpsOverlayDialog *dialog = nullptr;
+  static bool on = false;
+  static std::chrono::steady_clock::time_point next_check{};
+  const auto now = std::chrono::steady_clock::now();
+  if (next_check.time_since_epoch().count() == 0 || now >= next_check) {
+    next_check = now + std::chrono::milliseconds(250);
+    FILE *f = std::fopen("sdmc:/switch/gta4nx/fps_overlay.flag", "rb");
+    on = f != nullptr;
+    if (f)
+      std::fclose(f);
+  }
+  if (on && !dialog) {
+    dialog = new FpsOverlayDialog(drawer);
+    drawer->AddDialog(dialog);
+  } else if (!on && dialog) {
+    drawer->RemoveDialog(dialog);
+    delete dialog;
+    dialog = nullptr;
+  }
+}
+
 // The SDK's menus (F3, F4, console, achievements), drawn by its ImGuiDrawer
 // on the UI thread, which owns their ImGui; OverlayDrawer records the frame
 // for Present to draw.
 void RecordSdkMenus(rex::ui::ImGuiDrawer *drawer) {
+  UpdateFpsDialog(drawer);
   uint32_t width = 0, height = 0;
 #if THEFT4_RENUT_ENGINE
   // theft4: this SDK's ImGuiDrawer (v0.9) has no HasDialogs(); a frame with no dialog records nothing (below).

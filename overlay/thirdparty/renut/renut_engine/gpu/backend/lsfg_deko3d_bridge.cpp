@@ -479,6 +479,7 @@ struct State {
   bool busy[2]{};
   bool active = false;
   int interval_now = 1;
+  std::atomic<uint64_t> presented{0};
 #if REX_PLATFORM_SWITCH
   Thread present_thread{};
 #else
@@ -534,6 +535,7 @@ void PresentWorker() {
         st.interval_now = interval;
       }
       dkQueuePresentImage(st.present_queue, swap->swapchain, target);
+      st.presented.fetch_add(1, std::memory_order_relaxed);
 
       static uint64_t last = 0, start = 0;
       static uint32_t gens = 0, reals = 0;
@@ -632,6 +634,10 @@ uint32_t Planned(uint32_t swap_images) {
 bool Active() {
   std::lock_guard lock(g_state.mutex);
   return g_state.active;
+}
+
+uint64_t PresentedCount() {
+  return g_state.presented.load(std::memory_order_relaxed);
 }
 
 void Drain() {

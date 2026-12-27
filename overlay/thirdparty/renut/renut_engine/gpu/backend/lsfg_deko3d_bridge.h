@@ -23,6 +23,10 @@ uint32_t Planned(uint32_t swap_images);
 // True if the LSFG present worker has presented since the last Drain().
 bool Active();
 
+// Number of swapchain images the LSFG present worker has shown (generated
+// plus real frames).
+uint64_t PresentedCount();
+
 // Drains all queued LSFG jobs and idles the LSFG present queue before
 // Deko3DPresenter acquires a swapchain image directly or rebuilds the swapchain.
 void Drain();
