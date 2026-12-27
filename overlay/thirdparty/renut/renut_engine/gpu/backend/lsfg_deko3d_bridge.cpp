@@ -518,8 +518,22 @@ void PresentWorker() {
 
     for (uint32_t g = 0; g < job.gens; ++g) {
       show(st.disp_gen[k][g]->image, job.interval_gen, true);
+      // Each shown frame gets its share of the real frame interval.  Without
+      // this wait the generated and real frames go up back to back.
+      const uint64_t until = NowNs() + uint64_t(std::max(0.0, job.step_ns - 2e6));
+      while (true) {
+        const uint64_t now_ns = NowNs();
+        if (now_ns >= until)
+          break;
+        const uint64_t left = until - now_ns;
+#if REX_PLATFORM_SWITCH
+        svcSleepThread(int64_t(std::min<uint64_t>(left, 1000000)));
+#else
+        std::this_thread::sleep_for(std::chrono::nanoseconds(std::min<uint64_t>(left, 1000000)));
+#endif
+      }
     }
-    show(st.disp_real[k]->image, job.interval_gen, false);
+    show(st.disp_real[k]->image, 1, false);
 
     dkQueueSignalFence(st.present_queue, &st.done[k], false);
     dkQueueFlush(st.present_queue);
@@ -656,8 +670,9 @@ void SubmitFrame(plume::Deko3DSwapChain* swap, const DkImage& real) {
 
   const uint64_t now = NowNs();
   if (st.last_ns) {
-    const double d = std::min(100e6, double(now - st.last_ns));
-    if (d >= 250e6 && st.gen) st.gen->Reset();
+    const double raw = double(now - st.last_ns);
+    const double d = std::min(100e6, raw);
+    if (raw >= 250e6 && st.gen) st.gen->Reset();
     st.real_ema_ns = st.real_ema_ns > 0 ? st.real_ema_ns * 0.85 + d * 0.15 : d;
   }
   st.last_ns = now;

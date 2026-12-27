@@ -163,7 +163,21 @@ crashed at startup when LSFG first activated. The crash report showed
 implemented` (the Switch C++ runtime does not implement that call). The
 bridge now creates its present worker with libnx `threadCreate` / `threadStart`.
 NRO SHA-256 `94057bf8c95e7ac4d4bd22956ab66544529541c63178c742c007bfcab20c2161`
-was deployed for a third hardware test. Frame generation on console hardware
+was deployed for a third hardware test.
+
+The third test ran with LSFG active (`30.1 real fps, 60.0 shown` at first).
+The user reported heavy flicker, artifacts, and uneven pacing. Two causes
+were identified:
+
+- Renut created hardware-compressed swapchain images (`format 117,
+  compressed`). LSFG copies frames into these images with the 2D engine.
+  `options.swapchainCompression` is now false when `deko3d_lsfg_mode > 0`.
+- The present worker submitted the generated and real frames back to back.
+  It now waits for the generated frame's share of the real frame interval,
+  and uses swap interval 1 for the real frame.
+
+NRO SHA-256 `cf606556f882ea129f9a9f8a7bc528dd56755fb9b9fc2b5b7c6400b7fd472685`
+was deployed for a fourth hardware test. Frame generation on console hardware
 is not yet verified.
 
 ## 4. Install and console test

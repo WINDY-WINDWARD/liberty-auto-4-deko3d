@@ -13,6 +13,7 @@
 #include <unistd.h>  // ftruncate (LoadCache)
 
 #include <fmt/format.h>
+#include <rex/cvar.h>
 #include <rex/logging.h>
 #include <zstd.h>
 
@@ -22,6 +23,10 @@
 #if defined(PLUME_DEKO3D)
 #include <plume_deko3d.h>
 #endif
+
+// LSFG frame generation (lsfg_deko3d_bridge.cpp) needs plain swapchain
+// images for its 2D copies.
+REXCVAR_DECLARE(int32_t, deko3d_lsfg_mode);
 
 // The GLSL package (tools/deko3d_shader_package.py: deko3d_glsl_switch.cpp embeds it); absent from builds made without
 // one, hence weak.
@@ -357,6 +362,9 @@ void InstallShaderCache() {
   // banjo-nx (startup precompile): no compile during play. Missing droppable variants draw with the generic variant
   // (compiled at startup), and the startup prebuild threads compile every missing variant.
   options.noRuntimeCompiles = true;
+  // LSFG-Deko3D presents its own copy of each frame: the swapchain images
+  // must be uncompressed so the 2D copy reads plain pixels.
+  options.swapchainCompression = REXCVAR_GET(deko3d_lsfg_mode) <= 0;
   plume::Deko3DSetOptions(options);
   // banjo-nx (GPU allocation stalls): retired dedicated target blocks kept for reuse (64 MB by default), and each
   // command list's initial command-memory blocks made when the list is created (all lists exist before play).
