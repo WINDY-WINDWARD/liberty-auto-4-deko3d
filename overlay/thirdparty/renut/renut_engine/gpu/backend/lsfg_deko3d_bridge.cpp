@@ -71,6 +71,35 @@ constexpr double kRefreshNs = 1e9 / 60.0;
 
 uint32_t AlignUp(uint32_t v, uint32_t a) { return (v + a - 1u) & ~(a - 1u); }
 
+DkImageFormat FormatOf(graph::Format format) {
+  switch (format) {
+    case graph::Format::rgba8:
+      return DkImageFormat_RGBA8_Unorm;
+    case graph::Format::r8:
+      return DkImageFormat_R8_Unorm;
+    case graph::Format::rgba16f:
+      return DkImageFormat_RGBA16_Float;
+  }
+  return DkImageFormat_None;
+}
+
+void DescribeSampler(uint32_t index, DkSampler* sampler) {
+  dkSamplerDefaults(sampler);
+  sampler->minFilter = DkFilter_Linear;
+  sampler->magFilter = DkFilter_Linear;
+  sampler->mipFilter = DkMipFilter_Linear;
+  const bool edge = index == uint32_t(graph::Sampler::edge) ||
+                    index == backend::introduced_sampler;
+  for (DkWrapMode& mode : sampler->wrapMode) {
+    mode = edge ? DkWrapMode_ClampToEdge : DkWrapMode_ClampToBorder;
+  }
+  if (index == uint32_t(graph::Sampler::border_white)) {
+    for (auto& channel : sampler->borderColor) {
+      channel.value_f = 1.0f;
+    }
+  }
+}
+
 uint64_t NowNs() {
 #if REX_PLATFORM_SWITCH
   return armTicksToNs(armGetSystemTick());
@@ -111,7 +140,8 @@ struct OwnImage {
       : w(width), h(height) {
     DkImageLayoutMaker m;
     dkImageLayoutMakerDefaults(&m, dev);
-    m.flags = DkImageFlags_Usage2DEngine | DkImageFlags_UsageLoadStore;
+    m.flags = DkImageFlags_UsageRender | DkImageFlags_Usage2DEngine |
+              (fmt == DkImageFormat_RGBA8_Unorm ? uint32_t(DkImageFlags_UsageLoadStore) : 0u);
     m.format = fmt;
     m.dimensions[0] = width;
     m.dimensions[1] = height;
@@ -195,6 +225,9 @@ class FrameGen {
       dkShaderMakerDefaults(&sm, code_->block, code_offsets[i]);
       sm.control = cache_.passes[i].dksh.data();
       dkShaderInitialize(&shaders_[i], &sm);
+      if (!dkShaderIsValid(&shaders_[i])) {
+        throw std::runtime_error("LSFG shader failed to load");
+      }
     }
 
     // Allocate intermediate & history/generated images.
@@ -217,12 +250,16 @@ class FrameGen {
         }
         continue;
       }
+      DkImageFormat format = FormatOf(static_cast<graph::Format>(img.format));
+      if (format == DkImageFormat_None) {
+        throw std::runtime_error("LSFG image has an unsupported format");
+      }
       DkImageLayoutMaker lm;
       dkImageLayoutMakerDefaults(&lm, dev);
       lm.flags = DkImageFlags_UsageLoadStore |
                  (img.extent.height <= 8 ? DkImageFlags_CustomTileSize : 0u);
       lm.tileSize = DkTileSize_OneGob;
-      lm.format = DkImageFormat_RGBA16_Float;
+      lm.format = format;
       lm.dimensions[0] = img.extent.width;
       lm.dimensions[1] = img.extent.height;
       dkImageLayoutInitialize(&layouts[i], &lm);
@@ -268,11 +305,7 @@ class FrameGen {
     auto* smp_tbl = static_cast<uint8_t*>(sampler_set_->cpu());
     for (uint32_t i = 0; i < backend::sampler_descriptor_count; ++i) {
       DkSampler smp;
-      dkSamplerDefaults(&smp);
-      smp.minFilter = DkFilter_Linear;
-      smp.magFilter = DkFilter_Linear;
-      smp.wrapMode[0] = DkWrapMode_ClampToEdge;
-      smp.wrapMode[1] = DkWrapMode_ClampToEdge;
+      DescribeSampler(i, &smp);
       dkSamplerDescriptorInitialize(
           reinterpret_cast<DkSamplerDescriptor*>(smp_tbl + i * kDescriptorSize), &smp);
     }
@@ -284,6 +317,16 @@ class FrameGen {
       for (uint32_t i = 0; i < plan_.uniform_buffers; ++i) {
         const graph::ConstantBuffer cb = graph::constant_buffer(i, config_);
         std::memcpy(u + i * backend::uniform_buffer_stride, &cb, sizeof(cb));
+      }
+    }
+    // Check every dispatch binding before the first frame.  A dispatch that
+    // cannot bind must fail the setup, not leave a hole in the chain.
+    for (uint32_t d = 0; d < cache_.graph.dispatches.size(); ++d) {
+      for (uint32_t phase = 0; phase < cache_.graph.dispatches[d].variant_count; ++phase) {
+        backend::DispatchBinding binding;
+        if (!::lsfg::succeeded(backend::bind(cache_, plan_, layout_, d, phase, binding))) {
+          throw std::runtime_error("LSFG dispatch cannot be bound");
+        }
       }
     }
     hazards_.assign(cache_.graph.images.size(), 0);

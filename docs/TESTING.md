@@ -177,8 +177,22 @@ were identified:
   and uses swap interval 1 for the real frame.
 
 NRO SHA-256 `cf606556f882ea129f9a9f8a7bc528dd56755fb9b9fc2b5b7c6400b7fd472685`
-was deployed for a fourth hardware test. Frame generation on console hardware
-is not yet verified.
+was deployed for a fourth hardware test.
+
+The fourth test showed the swapchain was uncompressed and the generated and
+real frames were paced evenly (`15.6 real fps, 31.2 shown; gen 32.3 ms, real
+31.8 ms`). The user still saw flicker and no smoothness gain.
+
+The bridge allocated every intermediate LSFG image as `RGBA16_Float`. LSFG
+needs different formats (`RGBA8`, `R8`, or `RGBA16_Float`) per image. The
+bridge also gave every sampler clamp-to-edge wrapping. Both faults corrupt
+the optical-flow chain and the generated frames. The bridge now uses the
+format from the LSFG graph, matches the reference sampler setup, validates
+the shaders and bindings, and falls back to real frames only on failure.
+
+NRO SHA-256 `8140c6a9255216d3794a88166bd5eee8ef0b5584968b0e5ec03decd0ca23face`
+(48,380,737 bytes) was deployed for a fifth hardware test. Frame generation
+on console hardware is not yet verified.
 
 ## 4. Install and console test
 
