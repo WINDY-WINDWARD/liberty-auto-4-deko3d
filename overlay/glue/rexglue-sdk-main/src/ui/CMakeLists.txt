@@ -28,8 +28,7 @@ if(REXGLUE_PLATFORM_SWITCH)
     list(APPEND REXUI_CORE_SOURCES
         window_switch.cpp
         windowed_app_context_switch.cpp
-        deko3d/deko3d_presenter.cpp
-        deko3d/lsfg_deko3d_bridge.cpp)
+        deko3d/deko3d_presenter.cpp)
 endif()
 
 # Optional overlay dialogs
@@ -225,5 +224,4 @@ if(REXGLUE_PLATFORM_SWITCH)
     )
     target_compile_features(lsfg_deko3d PUBLIC cxx_std_20)
     target_include_directories(rexui PUBLIC "${REXGLUE_ROOT}/thirdparty/plume")
-    target_link_libraries(rexui PRIVATE lsfg_deko3d)
 endif()

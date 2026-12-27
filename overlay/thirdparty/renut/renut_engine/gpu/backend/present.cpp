@@ -33,6 +33,7 @@
 #include "renut_engine/gpu/banjo_renut_capture.h"
 #if defined(PLUME_DEKO3D)
 #include <plume_deko3d.h>  // banjo-nx: banjo_renut_capture_raw's format check
+#include "renut_engine/gpu/backend/lsfg_deko3d_bridge.h"
 #endif
 
 // banjo-nx (2026-10-17, deko3d renderer tests): the captures copy the game's frame texture as it is (4-byte formats only,
@@ -88,6 +89,9 @@ void ApplyVsync(VideoState &s) {
 }
 
 void RebuildSwapChain(VideoState &s) {
+#if defined(PLUME_DEKO3D)
+  lsfg_bridge::Drain();  // the LSFG present thread must finish with this swap chain
+#endif
   // Submit rather than abandon an open list: plume tracks layouts on record.
   if (s.list_open)
     detail::SubmitAndAdvance(s, nullptr, nullptr);
@@ -429,6 +433,84 @@ bool DiagTextureImageLocked(PresentImage &out) {
   return true;
 }
 
+#if defined(PLUME_DEKO3D)
+// LSFG frame generation: Renut draws its scan-out and overlays into this
+// off-screen target, then the bridge copies it into the generator's history
+// and presents the generated and real frames through the LSFG present thread.
+struct LsfgTarget {
+  std::unique_ptr<plume::RenderTexture> texture;
+  std::unique_ptr<plume::RenderFramebuffer> framebuffer;
+  uint32_t width = 0, height = 0;
+  plume::RenderFormat format = plume::RenderFormat::UNKNOWN;
+};
+LsfgTarget g_lsfg_target;
+
+bool EnsureLsfgTarget(VideoState &s, uint32_t width, uint32_t height, plume::RenderFormat format) {
+  if (g_lsfg_target.texture && g_lsfg_target.framebuffer && g_lsfg_target.width == width &&
+      g_lsfg_target.height == height && g_lsfg_target.format == format)
+    return true;
+  g_lsfg_target.framebuffer.reset();
+  g_lsfg_target.texture.reset();
+  plume::RenderTextureDesc desc =
+      plume::RenderTextureDesc::Texture2D(width, height, 1, format);
+  desc.flags |= plume::RenderTextureFlag::RENDER_TARGET | plume::RenderTextureFlag::NO_COMPRESSION;
+  auto tex = s.device->createTexture(desc);
+  if (!tex)
+    return false;
+  const plume::RenderTexture *attachment = tex.get();
+  auto fb = s.device->createFramebuffer(plume::RenderFramebufferDesc(&attachment, 1));
+  if (!fb)
+    return false;
+  g_lsfg_target.texture = std::move(tex);
+  g_lsfg_target.framebuffer = std::move(fb);
+  g_lsfg_target.width = width;
+  g_lsfg_target.height = height;
+  g_lsfg_target.format = format;
+  return true;
+}
+
+// Returns false when the off-screen target could not be made or a command list
+// could not be opened, so the normal swap-chain present runs instead.
+bool PresentGeneratedLocked(VideoState &s, const PresentImage &image) {
+  const uint32_t out_w = s.swap_chain->getWidth();
+  const uint32_t out_h = s.swap_chain->getHeight();
+  const auto *swap_tex0 = static_cast<const plume::Deko3DTexture *>(s.swap_chain->getTexture(0));
+  if (!swap_tex0 || !out_w || !out_h)
+    return false;
+  if (!EnsureLsfgTarget(s, out_w, out_h, swap_tex0->desc.format))
+    return false;
+  if (!Video::EnsureCommandListLocked())
+    return false;
+  plume::RenderCommandList *cmd = s.command_list;
+  plume::RenderTexture *target = g_lsfg_target.texture.get();
+  plume::RenderFramebuffer *target_fb = g_lsfg_target.framebuffer.get();
+  cmd->barriers(plume::RenderBarrierStage::GRAPHICS,
+                plume::RenderTextureBarrier(target, plume::RenderTextureLayout::COLOR_WRITE));
+  cmd->setFramebuffer(target_fb);
+  const FrameFit fit = FitFrame(out_w, out_h, image.source_width ? image.source_width : image.width,
+                                image.source_height ? image.source_height : image.height);
+  const bool covers = fit.viewport.x <= 0.0f && fit.viewport.y <= 0.0f &&
+                      fit.viewport.x + fit.viewport.width >= float(out_w) &&
+                      fit.viewport.y + fit.viewport.height >= float(out_h);
+  if (!covers)
+    cmd->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 1.0f));
+  RecordScanOut(s, image, out_w, out_h);
+  cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(out_w), float(out_h)));
+  cmd->setScissors(plume::RenderRect(0, 0, int32_t(out_w), int32_t(out_h)));
+  if (s.overlay_hook)
+    s.overlay_hook(cmd, target_fb, out_w, out_h);
+  overlay::DrawLocked(cmd, out_w, out_h);
+  cmd->setFramebuffer(nullptr);
+  cmd->barriers(plume::RenderBarrierStage::COPY,
+                plume::RenderTextureBarrier(target, plume::RenderTextureLayout::COPY_SOURCE));
+  detail::SubmitAndAdvance(s, nullptr, nullptr);
+  auto *swap = static_cast<plume::Deko3DSwapChain *>(s.swap_chain.get());
+  const DkImage *dk_image = &static_cast<plume::Deko3DTexture *>(target)->image;
+  lsfg_bridge::SubmitFrame(swap, *dk_image);
+  return true;
+}
+#endif
+
 // Records the back-buffer pass and presents. Caller holds s.mutex.
 void PresentLocked(VideoState &s, const PresentImage *image) {
   // Logs, once, why the GPU stopped if an earlier submission faulted.
@@ -453,6 +535,19 @@ void PresentLocked(VideoState &s, const PresentImage *image) {
       detail::SubmitAndAdvance(s, nullptr, nullptr);
     return;
   }
+
+#if defined(PLUME_DEKO3D)
+  // LSFG frame generation: the picture goes to an off-screen target and the
+  // LSFG present thread shows the generated and real frames. Otherwise drain
+  // the present thread before Renut acquires a swap-chain image itself.
+  if (image && image->texture && image->descriptor != kInvalidDescriptor && IsDeko3D() &&
+      lsfg_bridge::Planned(s.swap_chain->getTextureCount())) {
+    if (PresentGeneratedLocked(s, *image))
+      return;
+  }
+  if (lsfg_bridge::Active())
+    lsfg_bridge::Drain();
+#endif
 
   plume::RenderCommandSemaphore *acquire = s.acquire_semaphores[s.frame].get();
   uint32_t image_index = 0;
@@ -677,6 +772,10 @@ namespace detail {
 void PresentStartupProgressLocked(VideoState &s, float progress) {
   if (s.swap_framebuffers.empty() || !s.swap_chain || s.swap_chain->isEmpty())
     return;
+#if defined(PLUME_DEKO3D)
+  if (lsfg_bridge::Active())
+    lsfg_bridge::Drain();
+#endif
   const uint32_t slot = s.frame;
   if (s.submitted[slot]) {
     s.queue->waitForCommandFence(s.fences[slot].get());

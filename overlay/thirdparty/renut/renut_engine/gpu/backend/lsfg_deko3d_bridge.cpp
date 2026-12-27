@@ -1,12 +1,12 @@
 /**
- * @file    gta4-deko3d/ui/lsfg_deko3d_bridge.cpp
+ * @file    renut_engine/gpu/backend/lsfg_deko3d_bridge.cpp
  * @brief   LSFG-Deko3D frame-generation bridge for GTA IV Switch.
  *
  * Adapted from gtav-nx renut_engine/gpu/backend/lsfg_present.cpp for
  * rex::ui::deko3d::Deko3DPresenter and /switch/gta4nx/lsfg shader caches.
  */
 
-#include <rex/ui/deko3d/lsfg_deko3d_bridge.h>
+#include "renut_engine/gpu/backend/lsfg_deko3d_bridge.h"
 
 #include <algorithm>
 #include <array>
@@ -56,7 +56,7 @@ REXCVAR_DEFINE_INT32(deko3d_lsfg_max_height, 720, "GTA4/Deko3D",
                      "Maximum internal height for LSFG optical flow/generation.")
     .range(360, 1080);
 
-namespace rex::ui::deko3d::lsfg_bridge {
+namespace renut::gpu::lsfg_bridge {
 namespace {
 
 namespace backend = ::lsfg::backend;
@@ -683,4 +683,4 @@ void SubmitFrame(plume::Deko3DSwapChain* swap, const DkImage& real) {
   st.cv.notify_all();
 }
 
-}  // namespace rex::ui::deko3d::lsfg_bridge
+}  // namespace renut::gpu::lsfg_bridge

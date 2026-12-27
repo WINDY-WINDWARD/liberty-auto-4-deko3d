@@ -149,8 +149,15 @@ translated the DXBC shaders and compiled 25 compute shaders for the
 Performance and Quality chains with default quarter-flow settings. The cache
 loader from `overlay/thirdparty/lsfg-deko3d` accepted both caches for
 1280x720 (`Performance`: 25 passes, 167 images; `Quality`: 25 passes, 268
-images). This checks host preparation and cache loading only. Frame generation
-on console hardware is not yet verified.
+images). This checks host preparation and cache loading only.
+
+The first console test showed that the bridge was compiled only into the
+unused `rex::ui::deko3d::Deko3DPresenter`; Renut presents through
+`renut_engine/gpu/backend/present.cpp`. The bridge now lives in
+`overlay/thirdparty/renut/renut_engine/gpu/backend/` and hooks Renut's
+present path. NRO SHA-256 `770b5606f2a3a96857f1dbfec2dafff17e308fb839b9147a6f61c90a49a1c652`
+was deployed for a second hardware test. Frame generation on console
+hardware is not yet verified.
 
 ## 4. Install and console test
 

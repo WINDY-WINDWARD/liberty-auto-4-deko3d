@@ -100,9 +100,10 @@ The Switch target is Renut only:
   path never initializes those helpers.
 - The startup NRO links Renut, plume's deko3d backend, libnx deko3d, and the
   static runtime.
-- The deko3d presenter has an optional LSFG-Deko3D frame-generation bridge,
-  off by default. It reads caches prepared on the host from the user's own
-  Lossless Scaling DLL by `scripts/prepare_lsfg.sh`.
+- Renut's deko3d present path (`gpu/backend/present.cpp`) has an optional
+  LSFG-Deko3D frame-generation bridge, off by default. It reads caches
+  prepared on the host from the user's own Lossless Scaling DLL by
+  `scripts/prepare_lsfg.sh`.
 
 The game still needs the normal Switch runtime for input, audio, SD access,
 and NRO packaging. ReXGlue's runtime is compiled with Switch platform sources

@@ -18,7 +18,6 @@
 #include <switch.h>
 #endif
 
-#include <rex/ui/deko3d/lsfg_deko3d_bridge.h>
 #include <rex/ui/deko3d/deko3d_queue_lock.h>
 
 namespace rex::ui::deko3d {
@@ -43,14 +42,12 @@ Deko3DPresenter::Deko3DPresenter(HostGpuLossCallback host_gpu_loss_callback,
     : Presenter(std::move(host_gpu_loss_callback)), device_(device) {}
 
 Deko3DPresenter::~Deko3DPresenter() {
-  lsfg_bridge::Drain();
   if (device_ && device_->queue) {
     dkQueueWaitIdle(device_->queue);
   }
   ReleaseWaitScreenResources();
   swap_chain_.reset();
   command_queue_.reset();
-  lsfg_target_.texture.reset();
   for (auto& slot : guest_output_slots_) {
     slot.texture.reset();
   }
@@ -105,15 +102,11 @@ Deko3DPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(
     return SurfacePaintConnectResult::kFailure;
   }
   auto& vi_surface = static_cast<ViNWindowSurface&>(new_surface);
-  lsfg_bridge::Drain();
   if (device_->queue) {
     dkQueueWaitIdle(device_->queue);
   }
   swap_chain_.reset();
   command_queue_.reset();
-  lsfg_target_.texture.reset();
-  lsfg_target_.width = 0;
-  lsfg_target_.height = 0;
 
   plume::RenderSwapChainDesc desc(vi_surface.window(), plume::RenderFormat::B8G8R8A8_UNORM, 3);
   auto raw_queue = device_->createCommandQueue(plume::RenderCommandListType::DIRECT);
@@ -136,15 +129,11 @@ Deko3DPresenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(
 }
 
 void Deko3DPresenter::DisconnectPaintingFromSurfaceFromUIThreadImpl() {
-  lsfg_bridge::Drain();
   if (device_ && device_->queue) {
     dkQueueWaitIdle(device_->queue);
   }
   swap_chain_.reset();
   command_queue_.reset();
-  lsfg_target_.texture.reset();
-  lsfg_target_.width = 0;
-  lsfg_target_.height = 0;
 }
 
 bool Deko3DPresenter::EnsureGuestOutputSlot(uint32_t mailbox_index, uint32_t width,
@@ -171,27 +160,6 @@ bool Deko3DPresenter::EnsureGuestOutputSlot(uint32_t mailbox_index, uint32_t wid
   slot.width = width;
   slot.height = height;
   slot.ever_written = false;
-  return true;
-}
-
-bool Deko3DPresenter::EnsureOffscreenTarget(uint32_t width, uint32_t height) {
-  if (!width || !height) {
-    return false;
-  }
-  if (lsfg_target_.texture && lsfg_target_.width == width && lsfg_target_.height == height) {
-    return true;
-  }
-  lsfg_target_.texture.reset();
-  plume::RenderTextureDesc desc = plume::RenderTextureDesc::Texture2D(
-      width, height, 1, plume::RenderFormat::B8G8R8A8_UNORM);
-  desc.flags |= plume::RenderTextureFlag::RENDER_TARGET;
-  auto tex = device_->createTexture(desc);
-  if (!tex) {
-    return false;
-  }
-  lsfg_target_.texture.reset(static_cast<plume::Deko3DTexture*>(tex.release()));
-  lsfg_target_.width = width;
-  lsfg_target_.height = height;
   return true;
 }
 
@@ -263,7 +231,6 @@ Presenter::PaintResult Deko3DPresenter::PaintAndPresentImpl(bool execute_ui_draw
     return PaintResult::kNotPresented;
   }
   if (swap_chain_->needsResize()) {
-    lsfg_bridge::Drain();
     swap_chain_->resize();
   }
 
@@ -290,58 +257,17 @@ Presenter::PaintResult Deko3DPresenter::PaintAndPresentImpl(bool execute_ui_draw
 
   const bool has_guest = mailbox_index != UINT32_MAX &&
                          guest_output_slots_[mailbox_index].texture != nullptr;
-  const bool use_lsfg = has_guest && lsfg_bridge::Planned(swap_chain_->getTextureCount()) != 0;
   if (debug_log) {
     std::fprintf(stderr,
                  "[gta4-deko3d] presenter paint #%llu out=%ux%u mailbox=%u guest=%d active=%d "
-                 "effects=%u first=%u final=%ux%u outxy=%d,%d lb=%u lsfg=%d\n",
+                 "effects=%u first=%u final=%ux%u outxy=%d,%d lb=%u\n",
                  static_cast<unsigned long long>(debug_paint_index), out_w, out_h,
                  mailbox_index == UINT32_MAX ? 999u : mailbox_index, has_guest ? 1 : 0,
                  properties.IsActive() ? 1 : 0, uint32_t(flow.effect_count),
                  flow.effect_count ? uint32_t(flow.effects[0]) : 99u,
                  flow.effect_count ? flow.effect_output_sizes[flow.effect_count - 1].first : 0u,
                  flow.effect_count ? flow.effect_output_sizes[flow.effect_count - 1].second : 0u,
-                 flow.output_x, flow.output_y, uint32_t(flow.letterbox_clear_rectangle_count),
-                 use_lsfg ? 1 : 0);
-  }
-
-  if (use_lsfg) {
-    if (!EnsureOffscreenTarget(out_w, out_h)) {
-      return PaintResult::kNotPresented;
-    }
-    const DkImage& dst_img = lsfg_target_.texture->image;
-    const GuestOutputSlot& src_slot = guest_output_slots_[mailbox_index];
-    dkCmdBufBarrier(cmd_, DkBarrier_Full, DkInvalidateFlags_Image);
-    RecordBlitToTarget(cmd_, src_slot.texture->image, src_slot.width, src_slot.height,
-                       dst_img, out_w, out_h, flow);
-    if (execute_ui_drawers) {
-      DkImageView ui_view;
-      dkImageViewDefaults(&ui_view, &dst_img);
-      const DkImageView* ui_ptr = &ui_view;
-      dkCmdBufBindRenderTargets(cmd_, &ui_ptr, 1, nullptr);
-      Deko3DUIDrawContext ui_ctx(*this, out_w, out_h, cmd_, &ui_view, ++submission_index_);
-      ExecuteUIDrawersFromUIThread(ui_ctx);
-      dkCmdBufBindRenderTargets(cmd_, nullptr, 0, nullptr);
-    }
-    dkCmdBufBarrier(cmd_, DkBarrier_Full, DkInvalidateFlags_Image | DkInvalidateFlags_L2Cache);
-    const DkCmdList list = dkCmdBufFinishList(cmd_);
-    {
-      std::lock_guard queue_lock(QueueLock());
-      dkQueueSubmitCommands(device_->queue, list);
-      dkQueueSignalFence(device_->queue, &fences_[slice], false);
-      fence_used_[slice] = true;
-      dkQueueFlush(device_->queue);
-    }
-
-    lsfg_bridge::SubmitFrame(swap_chain_.get(), dst_img);
-    if (properties.IsActive()) {
-      AcceptPacedPublication(properties.provenance.publication_serial);
-    }
-    return PaintResult::kPresented;
-  }
-
-  if (lsfg_bridge::Active()) {
-    lsfg_bridge::Drain();
+                 flow.output_x, flow.output_y, uint32_t(flow.letterbox_clear_rectangle_count));
   }
 
   uint32_t image_index = 0;

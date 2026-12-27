@@ -41,6 +41,7 @@
 #include <rex/cvar.h>  // sa2-nx (2026-10-20): sa2_renut_double_buffer
 #if defined(PLUME_DEKO3D)
 #include <plume_deko3d.h>  // banjo-nx (2026-10-20, banjo_deko3d_latency_trim): fence copies
+#include "renut_engine/gpu/backend/lsfg_deko3d_bridge.h"
 #endif
 
 #include "host_shaders/depth_resolve_ms_ps.spirv.h"
@@ -1023,6 +1024,9 @@ bool Video::HostReady() {
 void Video::BeginShutdown() {
   auto &s = State();
   s.shutting_down.store(true, std::memory_order_release);
+#if defined(PLUME_DEKO3D)
+  lsfg_bridge::Drain();
+#endif
   StopPipelinePrebuild();
   render_thread::Stop();
   std::lock_guard lock(s.mutex);

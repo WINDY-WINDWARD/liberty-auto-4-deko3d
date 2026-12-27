@@ -101,16 +101,9 @@ class Deko3DPresenter final : public Presenter {
     bool ever_written = false;
   };
 
-  struct OffscreenTarget {
-    std::unique_ptr<plume::Deko3DTexture> texture;
-    uint32_t width = 0;
-    uint32_t height = 0;
-  };
-
   Deko3DPresenter(HostGpuLossCallback host_gpu_loss_callback, plume::Deko3DDevice* device);
   bool InitializeSurfaceIndependent();
   bool EnsureGuestOutputSlot(uint32_t mailbox_index, uint32_t width, uint32_t height);
-  bool EnsureOffscreenTarget(uint32_t width, uint32_t height);
   void RecordBlitToTarget(DkCmdBuf cmd, const DkImage& src, uint32_t src_w, uint32_t src_h,
                           const DkImage& dst, uint32_t dst_w, uint32_t dst_h,
                           const GuestOutputPaintFlow& flow);
@@ -120,7 +113,6 @@ class Deko3DPresenter final : public Presenter {
   std::unique_ptr<plume::Deko3DSwapChain> swap_chain_;
 
   std::array<GuestOutputSlot, kGuestOutputMailboxSize> guest_output_slots_;
-  OffscreenTarget lsfg_target_;
 
   DkCmdBuf cmd_ = nullptr;
   DkMemBlock cmd_mem_ = nullptr;

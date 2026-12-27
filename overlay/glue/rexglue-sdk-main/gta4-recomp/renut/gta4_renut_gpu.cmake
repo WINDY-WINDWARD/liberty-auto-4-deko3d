@@ -92,7 +92,11 @@ function(gta4_renut_gpu TARGET GENERATED_DIR)
     endif()
     target_sources(gta4_renut_gpu PRIVATE
         "${engine}/gpu/banjo_renut_deko3d.cpp"
+        "${engine}/gpu/backend/lsfg_deko3d_bridge.cpp"
         "${THEFT4_RENUT_GLSL_CPP}")
+    if(TARGET lsfg_deko3d)
+        target_link_libraries(gta4_renut_gpu PRIVATE lsfg_deko3d)
+    endif()
     set_source_files_properties("${THEFT4_RENUT_GLSL_CPP}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
     if(COMMAND rexglue_apply_target_settings)
         rexglue_apply_target_settings(gta4_renut_gpu)

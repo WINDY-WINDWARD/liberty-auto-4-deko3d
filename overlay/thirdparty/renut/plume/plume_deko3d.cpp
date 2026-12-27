@@ -536,7 +536,8 @@ namespace plume {
             // (resolves, depth words); run 69 found every such read returning 0 on the console while the 2D engine read
             // the same images right. deko3d has no public decompress (only its present path decompresses): such an
             // image stays uncompressed (Generic_16BX2 for colour, ZF32 for depth).
-            if ((!depth || g_deko3dOptions.depthCompression) && !multisampled)
+            if ((!depth || g_deko3dOptions.depthCompression) && !multisampled &&
+                !(desc.flags & RenderTextureFlag::NO_COMPRESSION))
                 flags |= DkImageFlags_HwCompression;
         }
         if (desc.flags & (RenderTextureFlag::UNORDERED_ACCESS | RenderTextureFlag::STORAGE))
