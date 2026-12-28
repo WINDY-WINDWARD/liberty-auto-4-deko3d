@@ -791,16 +791,6 @@ private:
   Slot slots_[1u << kBits];
 };
 
-// One background hash of a cached copy's guest range for one g_flush_serial interval.
-// state: 0 = queued/running on a worker, 1 = hash ready (set with release after hash is written).
-struct ExactHashJob {
-  const void *data = nullptr;
-  size_t size = 0;
-  uint64_t serial = 0;
-  uint64_t hash = 0;
-  std::atomic<int> state{0};
-};
-
 struct CachedStream {
   uint64_t hash = 0;  // guest bytes at the last conversion, or of the copy
   u32 stable = 0;     // flushes in a row that converted the same bytes
@@ -812,7 +802,6 @@ struct CachedStream {
   uint64_t checked_frame = UINT64_MAX;  // g_stream_cache_frame the copy was last checked in
   uint64_t proven_flush = UINT64_MAX;   // banjo-nx: g_flush_serial the copy was last hashed equal in
   uint64_t exact_frame = UINT64_MAX;    // banjo-nx: g_stream_cache_frame of its last exact check (repeat count)
-  std::shared_ptr<ExactHashJob> pending_exact;  // Switch: hash in flight for this unproven interval
 };
 using StreamCache = std::unordered_map<StreamKey, CachedStream, StreamKeyHash>;
 StreamCache g_stream_cache;
@@ -826,7 +815,6 @@ bool CacheCheckDue(uint64_t checked_frame) {
 // banjo-nx (package 27c): banjo_renut_exact_streams' checks, through a memo of the ranges hashed in this interval
 // (between two kicks): a buffer cached under several stream keys (layouts, stream slots) or index keys is read once.
 // Exact as the checks themselves: they hash at the first use in the interval, and so does the memo's first.
-#if !defined(__SWITCH__)
 struct IntervalHash {
   const void *data = nullptr;
   size_t size = 0;
@@ -834,7 +822,6 @@ struct IntervalHash {
   uint64_t hash = 0;
 };
 IntervalHash g_interval_hashes[4096];
-#endif
 
 // banjo-nx (2026-10-19, CPU proposal 1, banjo_renut_store_cards): the store cards (rex/system/xmemory.h,
 // tools/store_cards.py). Every guest store outside the stack zeroes the card of its page (the byte at its guest page
@@ -961,18 +948,26 @@ bool CardsProve(const u8 *data, size_t bytes, uint64_t proven, uint64_t hash) {
   return clean;
 }
 
-enum class ExactJobState { kPending, kSame, kStale };
-
 #if defined(__SWITCH__)
-// banjo-nx (2026-12-28): banjo_renut_exact_streams' interval hashes run on two background workers. At a cached
-// copy's first use after a kick (g_flush_serial change) a worker hashes the guest range starting from that first
-// use, and the render thread draws this use from fresh guest data rather than from the unproven cached copy.
-// When the worker's hash arrives and equals the copy's hash, proven_flush is set to g_flush_serial and later
-// draws in this interval bind the cached copy as before. A mismatch drops the copy as the sync check did, and
-// render thread hashing of cached copies drops out of the draw loop. The cached copy is NEVER bound while its
-// check for this interval is still pending, so no stale cached copy can be drawn.
+// banjo-nx (2026-12-28): worker-assisted exact stream hashing. The exact rule is unchanged: ExactHash returns the
+// ContentHash64 of the guest bytes for the current g_flush_serial interval, and callers bind a cached copy only when
+// that hash equals the copy's hash (same per-interval check, same drop on mismatch, same fresh conversion on mismatch).
+// Difference: up to kHotCap recently used ranges are hashed ahead in one batch by two background workers at the start
+// of each interval. Lookup NEVER waits on a worker and NEVER returns an unproven result: it uses a worker hash only
+// when that job completed for this exact (data, size, serial), and otherwise hashes inline right here on the render
+// thread (so a worker miss costs an inline hash, never a fresh vertex fill).
+// Threading: HotEntry and g_hot metadata are read and written only on the render thread. Workers only touch
+// ExactHashJob objects through their own shared_ptr references and read only immutable data/size/serial and state.
 extern "C" bool RexSwitchSetCurrentThreadPriorityOk(int priority);
 extern "C" bool RexSwitchSetCurrentThreadCore(int core);
+
+struct ExactHashJob {
+  const void *data = nullptr;
+  size_t size = 0;
+  uint64_t serial = 0;
+  uint64_t hash = 0;
+  std::atomic<int> state{0};  // 0 = queued/running, 1 = hash written (release store after hash)
+};
 
 struct ExactJobPool {
   std::mutex mutex;
@@ -985,10 +980,9 @@ struct ExactJobPool {
 
   void WorkerLoop() {
     const int wid = worker_counter.fetch_add(1, std::memory_order_relaxed);
-    // 46: preempts guest worker threads (48, 59) so an interval's hashes finish before the next kick;
-    // still below guest main (45) and host render (44).
+    // 46: above guest worker threads (48, 59) so batches finish quickly; below main (45) and render (44).
     (void)RexSwitchSetCurrentThreadPriorityOk(0x2E);
-    (void)RexSwitchSetCurrentThreadCore(wid == 0 ? 2 : 3);  // preferred core only: keeps full process mask
+    (void)RexSwitchSetCurrentThreadCore(wid == 0 ? 2 : 3);  // preferred core only: full process mask kept
     std::vector<std::shared_ptr<ExactHashJob>> batch;
     for (;;) {
       {
@@ -1010,8 +1004,7 @@ struct ExactJobPool {
         }
       }
       for (const auto &job : batch) {
-        // Once in the worker's batch, only the cached entry's slot holds another reference, and the render
-        // thread never adds one. use_count() <= 1 means the slot was reset: no reader remains, so skip it.
+        // Replaced in g_hot by a newer batch and no longer referenced by the render thread: skip it.
         if (job.use_count() <= 1)
           continue;
         job->hash = banjo::renut_gpu::ContentHash64(job->data, job->size);
@@ -1021,16 +1014,17 @@ struct ExactJobPool {
     }
   }
 
-  void Submit(const std::shared_ptr<ExactHashJob> &job) {
+  void SubmitBatch(const std::vector<std::shared_ptr<ExactHashJob>> &jobs) {
     bool notify = false;
     {
       std::lock_guard<std::mutex> lock(mutex);
-      queue.push_back(job);
-      outstanding.fetch_add(1, std::memory_order_relaxed);
+      for (const auto &job : jobs)
+        queue.push_back(job);
+      outstanding.fetch_add(jobs.size(), std::memory_order_relaxed);
       notify = sleepers > 0;
     }
     if (notify)
-      cv.notify_one();
+      cv.notify_all();
   }
 };
 
@@ -1041,44 +1035,80 @@ void ExactJobWorkerEntry() {
   pool->WorkerLoop();
 }
 
-// Render thread only: starts the two workers once. Workers read g_exact_job_pool and never call this, so the
-// static local initialization guard is never re-entered by a worker.
+// Render thread only: starts the two workers once. Workers never call this.
 ExactJobPool &GetExactJobPool() {
   static ExactJobPool *const inst = new ExactJobPool();
   static std::once_flag once;
   std::call_once(once, [] {
     g_exact_job_pool = inst;
     for (int i = 0; i < 2; ++i)
-      banjo::renut_gpu::StartLongLivedThread(&ExactJobWorkerEntry, 128 * 1024);
+      banjo::renut_gpu::StartLongLivedThread(&ExactJobWorkerEntry, 256 * 1024);
   });
   return *inst;
 }
 
-// Render thread only. slot is the cached entry's pending_exact. Returns kPending while the current interval's
-// hash is not ready yet (caller draws from fresh guest data), kSame when proven equal, kStale when changed.
-ExactJobState PollExactJob(std::shared_ptr<ExactHashJob> &slot, const void *data, size_t size,
-                           uint64_t expected_hash, uint64_t serial) {
-  if (slot && slot->serial != serial) {
-    // An unfinished job from an earlier interval cannot prove this interval.
-    slot.reset();
-  }
-  if (!slot) {
-    ExactJobPool &pool = GetExactJobPool();
-    if (pool.outstanding.load(std::memory_order_relaxed) >= 4096u)
-      return ExactJobState::kPending;  // worker backlog full: draw fresh guest data and retry next draw
+constexpr size_t kHotCap = 256;
+struct HotEntry {
+  const void *data = nullptr;
+  size_t size = 0;
+  std::shared_ptr<ExactHashJob> job;
+};
+HotEntry g_hot[kHotCap];
+uint64_t g_prehash_serial = UINT64_MAX;
+
+size_t HotIndex(const void *data, size_t size) {
+  const uintptr_t k = (reinterpret_cast<uintptr_t>(data) >> 4) ^ (uintptr_t(size) * 0x9E3779B1u);
+  return (k ^ (k >> 11)) & (kHotCap - 1u);
+}
+
+void PrehashHotInterval(uint64_t serial) {
+  // Backpressure: if workers still hold more than one full batch of queued work, hash inline this interval.
+  if (GetExactJobPool().outstanding.load(std::memory_order_relaxed) > kHotCap)
+    return;
+  std::vector<std::shared_ptr<ExactHashJob>> batch;
+  batch.reserve(kHotCap);
+  for (size_t i = 0; i < kHotCap; ++i) {
+    HotEntry &h = g_hot[i];
+    if (!h.data || h.size == 0)
+      continue;
     auto job = std::make_shared<ExactHashJob>();
-    job->data = data;
-    job->size = size;
+    job->data = h.data;
+    job->size = h.size;
     job->serial = serial;
-    slot = job;
-    pool.Submit(job);
-    return ExactJobState::kPending;
+    h.job = job;  // releases the old job ref; a running worker keeps its own shared_ptr copy
+    batch.push_back(job);
   }
-  if (slot->state.load(std::memory_order_acquire) != 1)
-    return ExactJobState::kPending;
-  const uint64_t h = slot->hash;
-  slot.reset();
-  return h == expected_hash ? ExactJobState::kSame : ExactJobState::kStale;
+  if (!batch.empty())
+    GetExactJobPool().SubmitBatch(batch);
+}
+
+uint64_t ExactHash(const void *data, size_t size) {
+  const uint64_t serial = g_flush_serial;
+  const uintptr_t k = (reinterpret_cast<uintptr_t>(data) >> 4) ^ (uintptr_t(size) * 0x9E3779B1u);
+  IntervalHash &e = g_interval_hashes[(k ^ (k >> 12)) & 4095];
+  if (e.serial == serial && e.data == data && e.size == size) {
+    banjo::renut_gpu::CountExactMemoHit(size);
+    return e.hash;
+  }
+  if (serial != g_prehash_serial) {
+    g_prehash_serial = serial;
+    PrehashHotInterval(serial);
+  }
+  HotEntry &h = g_hot[HotIndex(data, size)];
+  if (h.data == data && h.size == size && h.job && h.job->serial == serial &&
+      h.job->state.load(std::memory_order_acquire) == 1) {
+    const uint64_t wh = h.job->hash;
+    e = {data, size, serial, wh};
+    return wh;
+  }
+  const uint64_t hash = banjo::renut_gpu::ContentHash64(data, size);
+  e = {data, size, serial, hash};
+  if (h.data != data || h.size != size) {
+    h.data = data;
+    h.size = size;
+    h.job.reset();
+  }
+  return hash;
 }
 #else
 uint64_t ExactHash(const void *data, size_t size) {
@@ -1090,14 +1120,6 @@ uint64_t ExactHash(const void *data, size_t size) {
   }
   e = {data, size, g_flush_serial, banjo::renut_gpu::ContentHash64(data, size)};
   return e.hash;
-}
-
-// Non-Switch: synchronous interval-memoized check, never pending.
-ExactJobState PollExactJob(std::shared_ptr<ExactHashJob> &slot, const void *data, size_t size,
-                           uint64_t expected_hash, uint64_t serial) {
-  (void)slot;
-  (void)serial;
-  return ExactHash(data, size) == expected_hash ? ExactJobState::kSame : ExactJobState::kStale;
 }
 #endif  // __SWITCH__
 
@@ -1185,7 +1207,6 @@ private:
 ContentVerifier<StreamKey, HashGuestStream> g_stream_verifier;
 
 void DropCachedCopy(CachedStream &c) {
-  c.pending_exact.reset();
   if (!c.copy)
     return;
   g_stream_cache_bytes -= c.bytes;
@@ -2399,7 +2420,6 @@ struct CachedIndices {
   uint64_t checked_frame = UINT64_MAX;  // frame the range was last hashed or checked in
   uint64_t proven_flush = UINT64_MAX;   // banjo-nx: g_flush_serial the copy was last hashed equal in
   uint64_t exact_frame = UINT64_MAX;    // banjo-nx: g_stream_cache_frame of its last exact check (repeat count)
-  std::shared_ptr<ExactHashJob> pending_exact;  // Switch: hash in flight for this unproven interval
 };
 using IndexCache = std::unordered_map<IndexKey, CachedIndices, IndexKeyHash>;
 IndexCache g_index_cache;
@@ -2412,7 +2432,6 @@ uint64_t HashIndices(const IndexKey &key) {
 ContentVerifier<IndexKey, HashIndices> g_index_verifier;
 
 void DropCachedIndices(CachedIndices &c) {
-  c.pending_exact.reset();
   if (!c.copy)
     return;
   g_stream_cache_bytes -= c.bytes;
@@ -2435,13 +2454,8 @@ bool CachedIndexDraw(const IndexKey &key, const DrawCall &call, Geometry &g) {
     if (c.proven_flush != g_flush_serial &&
         CardsProve(key.src, size_t(key.count) * (key.is32 ? 4 : 2), c.proven_flush, c.hash)) {
       c.proven_flush = g_flush_serial;  // banjo-nx: banjo_renut_store_cards
-      c.pending_exact.reset();
     } else if (c.proven_flush != g_flush_serial) {
-      const size_t bytes = size_t(key.count) * (key.is32 ? 4 : 2);
-      const ExactJobState r = PollExactJob(c.pending_exact, key.src, bytes, c.hash, g_flush_serial);
-      if (r == ExactJobState::kPending)
-        return false;  // not proven yet this interval: the draw reads guest indices itself
-      const bool same = (r == ExactJobState::kSame);
+      const bool same = ExactHash(key.src, size_t(key.count) * (key.is32 ? 4 : 2)) == c.hash;
       g_card_diag[7] += same && c.proven_flush != UINT64_MAX && banjo::renut_gpu::StoreCardsVerifyOn();
       banjo::renut_gpu::CountExactCheck(uint64_t(key.count) * (key.is32 ? 4 : 2), !same,
                                         c.exact_frame == g_stream_cache_frame);
@@ -2902,41 +2916,33 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
     if (queued && src.stride) {
       cached = &g_stream_memo.Get(g_stream_cache, key, true)->second;
       cached->last_used = g_stream_cache_frame;
-      const bool exact_streams_on = banjo::renut_gpu::ExactStreamsOn();
-      if (cached->copy && exact_streams_on) {
+      if (cached->copy && banjo::renut_gpu::ExactStreamsOn()) {
         banjo::renut_gpu::PhaseScope exact_phase(banjo::renut_gpu::RenderPhase::ExactStreams);
-        // banjo-nx (2026-10-17): banjo_renut_exact_streams, hashed per kick interval. On Switch the hash runs on
-        // background workers starting from first use; until it proves this copy for this interval, draws read
-        // freshly converted guest data below instead of binding the unproven cached copy.
+        // banjo-nx (2026-10-17): banjo_renut_exact_streams. The copy's guest bytes hashed whole on its first use
+        // after each kick; changed, it is dropped and the stream converted below, as an uncached one.
         if (cached->proven_flush != g_flush_serial &&
             CardsProve(key.guest, size_t(key.count) * key.stride, cached->proven_flush, cached->hash)) {
           cached->proven_flush = g_flush_serial;  // banjo-nx: banjo_renut_store_cards
-          cached->pending_exact.reset();
         } else if (cached->proven_flush != g_flush_serial) {
-          const size_t bytes = size_t(key.count) * key.stride;
-          const ExactJobState r =
-              PollExactJob(cached->pending_exact, key.guest, bytes, cached->hash, g_flush_serial);
-          if (r != ExactJobState::kPending) {
-            const bool same = (r == ExactJobState::kSame);
-            g_card_diag[7] += same && cached->proven_flush != UINT64_MAX && banjo::renut_gpu::StoreCardsVerifyOn();
-            banjo::renut_gpu::CountExactCheck(uint64_t(bytes), !same,
-                                              cached->exact_frame == g_stream_cache_frame);
-            cached->exact_frame = g_stream_cache_frame;
-            if (same) {
-              cached->proven_flush = g_flush_serial;
-            } else {
-              DropCachedCopy(*cached);
-              cached->stable = 0;
-              cached->checked_frame = UINT64_MAX;
-              cached->dynamic = ++cached->drops >= kMaxCacheDrops;
-            }
+          const bool same = ExactHash(key.guest, size_t(key.count) * key.stride) == cached->hash;
+          g_card_diag[7] += same && cached->proven_flush != UINT64_MAX && banjo::renut_gpu::StoreCardsVerifyOn();
+          banjo::renut_gpu::CountExactCheck(uint64_t(key.count) * key.stride, !same,
+                                            cached->exact_frame == g_stream_cache_frame);
+          cached->exact_frame = g_stream_cache_frame;
+          if (same) {
+            cached->proven_flush = g_flush_serial;
+          } else {
+            DropCachedCopy(*cached);
+            cached->stable = 0;
+            cached->checked_frame = UINT64_MAX;
+            cached->dynamic = ++cached->drops >= kMaxCacheDrops;
           }
         }
       } else if (cached->copy && CacheCheckDue(cached->checked_frame)) {
         cached->checked_frame = g_stream_cache_frame;
         g_stream_verifier.Submit(key, cached->hash);
       }
-      if (cached->copy && (!exact_streams_on || cached->proven_flush == g_flush_serial)) {
+      if (cached->copy) {
         if (dumped)
           RGPU_INFO("[streamdump] stream {}: bound the cached copy ({} bytes)", stream, cached->bytes);
         const plume::RenderVertexBufferView view(cached->copy.Ref(), cached->bytes);
