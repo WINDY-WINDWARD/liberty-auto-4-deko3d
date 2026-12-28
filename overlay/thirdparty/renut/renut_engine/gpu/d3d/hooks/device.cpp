@@ -888,13 +888,13 @@ constexpr u32 kSa2DeviceOffsetGammaRamp = 14988;  // theft4: GTA IV's (Swap sub_
 // sa2-nx (2026-10-20): the SDK's core layout (system/xthread.cpp).
 REXCVAR_DEFINE_BOOL(sa2_renut_core_layout, true, "SA2/Renderer",
                     "Renut's renderer on the Switch: at the first Swap the guest main thread (SA2's game and drawing "
-                    "thread) is pinned to core 0 and every other guest thread gets cores 1-2 (the render thread is on "
+                    "thread) is pinned to core 0 and every other guest thread gets cores 1-3 (the render thread is on "
                     "core 1), so no game thread time-slices with it. Off: every guest thread on any core, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 void D3DDevice_Swap_hook(u32 device_va, u32 front_buffer, u32 /*parameters*/) {
   // sa2-nx (2026-10-20, sa2_renut_core_layout, the Switch): once, the guest main thread (SA2's game and drawing thread,
-  // about a core of work in City Escape) alone on core 0, the other guest threads on cores 1-2 (preferring 2: the
+  // about a core of work in City Escape) alone on core 0, the other guest threads on cores 1-3 (preferring 2: the
   // render thread is pinned to core 1 at a higher priority). Before, every guest thread could run on any core, and at
   // their priority (0x3B) Horizon time-slices the threads of a core in 10 ms slices.
   static bool core_layout_done = false;
@@ -902,9 +902,9 @@ void D3DDevice_Swap_hook(u32 device_va, u32 front_buffer, u32 /*parameters*/) {
     core_layout_done = true;
 #if REX_PLATFORM_SWITCH
     if (REXCVAR_GET(sa2_renut_core_layout)) {
-      const uint32_t moved = RexSetGuestThreadCoreLayout(0, 0x6, 2);
+      const uint32_t moved = RexSetGuestThreadCoreLayout(0, 0xE, 2);
       RGPU_INFO("[renut] sa2_renut_core_layout: the guest main thread on core 0, the other guest threads on cores "
-                  "1-2 ({} threads set)", moved);
+                  "1-3 ({} threads set)", moved);
     }
 #endif
   }

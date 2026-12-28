@@ -57,8 +57,8 @@ extern "C" const bool g_banjo_store_cards = false;
 // src/me/me_pc_stubs.cpp.
 extern "C" void RexSwitchPerfCount(unsigned) {}
 #else
-// On the console too: switch-game's profiler (nx_profiler.cpp) has no counter for the renderer's frames.
-extern "C" void RexSwitchPerfCount(unsigned) {}
+// On the console the SDK's profiler (src/ui/switch_perf.cpp) defines RexSwitchPerfCount: it counts the frames and
+// publishes the frames per second and the resolution for the console overlays.
 
 // me/me_platform_compat.h: the thread helpers sa2-nx's SDK has (threading_switch.cpp), on libnx's system calls.
 extern "C" bool RexSwitchSetCurrentThreadPriorityOk(int priority) {
@@ -88,10 +88,9 @@ extern "C" bool RexSwitchPinCurrentThreadToCore(int core) {
 
 extern "C" int RexSwitchCurrentCore(void) { return int(svcGetCurrentProcessorNumber()); }
 
-// device.cpp's sa2_renut_core_layout calls sa2-nx's SDK (system/xthread.cpp) at the first Swap. This SDK has no such
-// function and places the guest threads itself (rex::thread::nx_guest_core_mask): SA2's layout, made for SA2's
-// threads, is not ported. 0 threads moved, so the renderer's log line says "(0 threads set)".
-extern "C" uint32_t RexSetGuestThreadCoreLayout(int, uint32_t, int) { return 0; }
+// device.cpp's sa2_renut_core_layout calls the guest thread core layout at the first Swap: the guest main thread on
+// core 0, the other guest threads on cores 1-3. It is implemented in this SDK (system/xthread.cpp,
+// RexSetGuestThreadCoreLayout), for the guest threads that exist and for those created later.
 
 // plume with PLUME_SWITCH_NO_NVK (the only Switch configuration of this renderer: CMake refuses it with NVK) expects
 // the parent to define the two ICD entry points as "no driver" (sa2-nx's SDK does under REXGLUE_SWITCH_NO_NVK; this

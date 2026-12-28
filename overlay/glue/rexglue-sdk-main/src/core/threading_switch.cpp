@@ -161,7 +161,21 @@ int pthread_setschedparam(pthread_t thread, int policy, const struct sched_param
   if (h == REX_SWITCH_INVALID_HANDLE)
     return ESRCH;
 
-  if (R_FAILED(svcSetThreadPriority(h, static_cast<u32>(param->sched_priority))))
+  /*
+   * param->sched_priority is not always a Horizon value: some callers pass a
+   * POSIX ThreadPriority instead (kLowest=1, kBelowNormal=8, kNormal=16,
+   * kAboveNormal=24, kHighest=32). In the Horizon scale (28-59, lower is
+   * higher priority) 1-32 are extreme priorities that preempt the render and
+   * game threads. Those values are mapped into the band below render (44) and
+   * main (45): 24/32 go to 48, everything else to 59 (0x3B, the guest
+   * time-sliced band). Values already in the application range pass through.
+   */
+  int prio = param->sched_priority;
+  if (prio < 28 || prio > 59) {
+    prio = (prio >= 24) ? 48 : 59;
+  }
+
+  if (R_FAILED(svcSetThreadPriority(h, static_cast<u32>(prio))))
     return EPERM;
   return 0;
 }

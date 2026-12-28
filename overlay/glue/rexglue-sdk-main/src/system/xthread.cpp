@@ -11,8 +11,11 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <thread>
+#include <vector>
 
 #include <fmt/format.h>
 
@@ -43,7 +46,9 @@
 #endif
 
 #if REX_PLATFORM_SWITCH
+#include <pthread.h>
 #include <string_view>
+#include <switch.h>
 
 #include "../core/threading_switch.h"
 #endif
@@ -72,12 +77,13 @@ REXCVAR_DEFINE_UINT32(switch_core3_priority, 44u, "Kernel",
 // (sd_logs41-44: 355-377 % of 400 %) every audio wake-up preempted a render thread. Only 0x3B
 // is time-sliced on Horizon, so any value between the renderer and the guest band (45-58)
 // keeps audio ahead of the spinning guest threads while letting the render chain run first;
-// it still gets a core whenever a render thread blocks. 43 keeps the v18 behaviour.
-REXCVAR_DEFINE_UINT32(switch_audio_host_priority, 43u, "Kernel",
-                      "Horizon priority of the XMA Decoder and Audio Worker threads (28-59; 43 = v18)");
+// it still gets a core whenever a render thread blocks. 48 is the top of that band (below
+// render 44 and main 45); 43 keeps the v18 behaviour.
+REXCVAR_DEFINE_UINT32(switch_audio_host_priority, 48u, "Kernel",
+                      "Horizon priority of the XMA Decoder and Audio Worker threads (28-59; 48 = default, 43 = v18)");
 // Prefer core 3 (where the XAudio2 thread runs) for the host audio threads; they may still
 // migrate to the other cores, so audio is never starved behind system threads on core 3.
-REXCVAR_DEFINE_BOOL(switch_audio_host_core3, false, "Kernel",
+REXCVAR_DEFINE_BOOL(switch_audio_host_core3, true, "Kernel",
                     "Make the XMA Decoder and Audio Worker threads prefer CPU core 3");
 // Switch: the title's main thread runs the game update and hands each frame to
 // the render thread, which waits on it. With the render thread at 44
@@ -85,10 +91,10 @@ REXCVAR_DEFINE_BOOL(switch_audio_host_core3, false, "Kernel",
 // thread waited 50 % of its time on the main thread, and the main thread, at 59
 // behind every renderer and audio thread, was ready but not running ~24 % of its
 // time and woke the render thread on its own core (which then preempted it).
-// At 46 it runs right after the renderer threads and before the other guest
+// At 45 it runs right after the renderer threads and before the other guest
 // threads; it is kept off core 3 (the XAudio2 thread runs there at 44) and its
 // yields become short sleeps (RexSwitchMarkRaisedGuestThread). 0 keeps it at 59.
-REXCVAR_DEFINE_UINT32(switch_main_thread_priority, 46u, "Kernel",
+REXCVAR_DEFINE_UINT32(switch_main_thread_priority, 45u, "Kernel",
                       "Horizon priority for the title's main thread (28-59, 0 = guest band)");
 #endif
 
@@ -96,6 +102,111 @@ REXCVAR_DEFINE_UINT32(switch_main_thread_priority, 46u, "Kernel",
 // Host stack of guest threads on Switch (see XThread::Create).
 static constexpr size_t kSwitchGuestHostStack = size_t(4) * 1024 * 1024;
 #endif
+
+/*
+ * Live guest thread core layout (RexSetGuestThreadCoreLayout, called by the renderer at its first
+ * Swap). One record per thread XThread::Create made: the pthread_t value (never an XThread*, which
+ * its own thread can free), whether it is the title's main thread, and its name. A static mutex
+ * protects the vector.
+ */
+#if REX_PLATFORM_SWITCH
+namespace {
+
+struct SwitchGuestThreadRecord {
+  pthread_t pt;
+  bool is_main;
+  char name[32];
+};
+
+std::mutex g_switch_threads_mutex;
+std::vector<SwitchGuestThreadRecord> g_switch_threads;
+
+// Policy set by RexSetGuestThreadCoreLayout and read by the threads created after it.
+std::atomic<bool> g_core_policy_on{false};
+std::atomic<int> g_main_core{0};
+std::atomic<uint32_t> g_others_mask{0xE};
+std::atomic<int> g_others_pref{2};
+
+/*
+ * Applies the layout to one thread. `h` is its Horizon handle (REX_SWITCH_INVALID_HANDLE skips it);
+ * `is_self` is the calling thread, which uses CUR_THREAD_HANDLE. Returns whether the core mask was
+ * accepted. It touches no XThread, so it is safe with the registry mutex held.
+ */
+bool SwitchApplyCoreLayout(RexSwitchHandle h, bool is_main, const char* name, bool is_self) {
+  if (!is_self && h == REX_SWITCH_INVALID_HANDLE) {
+    return false;
+  }
+  const Handle handle = is_self ? CUR_THREAD_HANDLE : static_cast<Handle>(h);
+  if (is_main) {
+    // The title's main thread: alone on its core, at 45 (ahead of the render thread's 44), with
+    // its yields turned into short sleeps (see RexSwitchMarkRaisedGuestThread).
+    const int core = g_main_core.load(std::memory_order_relaxed);
+    const bool moved = R_SUCCEEDED(svcSetThreadCoreMask(handle, s32(core), u64(1) << core));
+    svcSetThreadPriority(handle, 45);
+    if (is_self) {
+      RexSwitchMarkRaisedGuestThread();
+    }
+    return moved;
+  }
+  if (name != nullptr && std::strncmp(name, "Kernel", 6) == 0) {
+    return false;  // the kernel's own workers (Kernel File IO, Kernel Host Tasks) stay put
+  }
+  const bool moved = R_SUCCEEDED(svcSetThreadCoreMask(
+      handle, s32(g_others_pref.load(std::memory_order_relaxed)),
+      u64(g_others_mask.load(std::memory_order_relaxed))));
+  // A host thread more urgent than 48 (audio, the mixer) is lowered to 48: behind the render
+  // thread (44) and the main thread (45). 0x3B (59) workers stay in the time-sliced band.
+  s32 prio = 0;
+  if (R_SUCCEEDED(svcGetThreadPriority(&prio, handle)) && prio < 48) {
+    svcSetThreadPriority(handle, 48);
+  }
+  return moved;
+}
+
+}  // namespace
+#endif  // REX_PLATFORM_SWITCH
+
+/*
+ * The guest thread core layout the renderer asks for at its first Swap (device.cpp,
+ * sa2_renut_core_layout). It applies at once to every thread XThread::Create made and is kept on for
+ * the threads created later (XThread::Create). Returns how many core masks the kernel accepted.
+ */
+extern "C" uint32_t RexSetGuestThreadCoreLayout(int main_core, uint32_t others_mask,
+                                                int others_preferred) {
+#if REX_PLATFORM_SWITCH
+  if (main_core < 0 || main_core > 3) {
+    main_core = 0;
+  }
+  if (others_preferred < 0 || others_preferred > 3) {
+    others_preferred = 2;
+  }
+  others_mask &= 0xFu;
+  if (others_mask == 0u) {
+    others_mask = 0xEu;
+  }
+  g_main_core.store(main_core, std::memory_order_relaxed);
+  g_others_pref.store(others_preferred, std::memory_order_relaxed);
+  g_others_mask.store(others_mask, std::memory_order_relaxed);
+  g_core_policy_on.store(true, std::memory_order_release);
+
+  uint32_t moved = 0;
+  std::lock_guard<std::mutex> lock(g_switch_threads_mutex);
+  const pthread_t self = pthread_self();
+  for (const SwitchGuestThreadRecord& rec : g_switch_threads) {
+    const bool is_self = pthread_equal(rec.pt, self) != 0;
+    const bool is_main = rec.is_main || is_self;
+    if (SwitchApplyCoreLayout(RexSwitchHandleFor(rec.pt), is_main, rec.name, is_self)) {
+      ++moved;
+    }
+  }
+  return moved;
+#else
+  (void)main_core;
+  (void)others_mask;
+  (void)others_preferred;
+  return 0;
+#endif
+}
 
 namespace rex::system {
 
@@ -142,6 +253,17 @@ XThread::XThread(KernelState* kernel_state, uint32_t stack_size, uint32_t xapi_t
 }
 
 XThread::~XThread() {
+#if REX_PLATFORM_SWITCH
+  // Out of the core layout registry before the host thread goes (RexSetGuestThreadCoreLayout).
+  if (thread_) {
+    const pthread_t pt = reinterpret_cast<pthread_t>(thread_->native_handle());
+    std::lock_guard<std::mutex> lock(g_switch_threads_mutex);
+    g_switch_threads.erase(
+        std::remove_if(g_switch_threads.begin(), g_switch_threads.end(),
+                       [pt](const SwitchGuestThreadRecord& rec) { return pthread_equal(rec.pt, pt) != 0; }),
+        g_switch_threads.end());
+  }
+#endif
   if (main_fiber_) {
     main_fiber_->Destroy();
     main_fiber_ = nullptr;
@@ -549,6 +671,13 @@ X_STATUS XThread::Create() {
         REXSYS_WARN("switch: main game thread '{}' priority {}, core 3 excluded", thread_name_,
                     switch_priority);
       }
+      if (g_core_policy_on.load(std::memory_order_acquire)) {
+        // The renderer's layout (RexSetGuestThreadCoreLayout) was set before this thread started:
+        // place it here, as it does for the threads that already existed.
+        const bool is_main = raise_main || main_thread_ || thread_name_.rfind("Main XThread", 0) == 0;
+        SwitchApplyCoreLayout(static_cast<RexSwitchHandle>(threadGetCurHandle()), is_main,
+                              thread_name_.c_str(), true);
+      }
     }
 #endif
     runtime::ThreadState::Bind(thread_state_.get());
@@ -586,6 +715,19 @@ X_STATUS XThread::Create() {
   if (thread_name_.empty()) {
     set_name(fmt::format("XThread{:04X}", thread_->system_id()));
   }
+
+#if REX_PLATFORM_SWITCH
+  {
+    // Core layout registry (RexSetGuestThreadCoreLayout). The pthread_t value is stored, never
+    // `this`: another thread reads the vector and this thread can free the XThread.
+    SwitchGuestThreadRecord rec{};
+    rec.pt = reinterpret_cast<pthread_t>(thread_->native_handle());
+    rec.is_main = (main_thread_ || thread_name_.rfind("Main XThread", 0) == 0);
+    std::snprintf(rec.name, sizeof(rec.name), "%s", thread_name_.c_str());
+    std::lock_guard<std::mutex> lock(g_switch_threads_mutex);
+    g_switch_threads.push_back(rec);
+  }
+#endif
 
 #if !REX_PLATFORM_SWITCH
   // On Switch the scheme in SwitchPriorityFor decides instead: this value would
@@ -1018,6 +1160,12 @@ void XThread::SetAbsolutePriority(int32_t priority) {
                         "thread-priority-abs %s tid=%d priority=%d nice=%d %s",
                         thread_name_.c_str(), int(tid), priority, nice_value,
                         result == 0 ? "ok" : "failed");
+  }
+#elif REX_PLATFORM_SWITCH
+  // Horizon priorities, passed through pthread_setschedparam unchanged: 48 for the upper half of
+  // the guest range (below render 44 and main 45), 59 (0x3B) for the rest.
+  if (!REXCVAR_GET(ignore_thread_priorities) && thread_) {
+    thread_->set_priority(priority >= 16 ? 48 : 59);
   }
 #endif
 }

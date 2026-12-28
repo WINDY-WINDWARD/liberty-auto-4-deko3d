@@ -206,8 +206,18 @@ void MaybeYield() {
     __sync_synchronize();
     return;
   }
-#endif
+  // sched_yield() is a system call (svcSleepThread(0)) on Horizon, and the guest
+  // spins through here constantly: give up the core once every 8 calls and use
+  // the yield hint instruction the rest of the time.
+  static thread_local uint32_t yield_streak = 0;
+  if ((yield_streak++ & 7u) != 0u) {
+    __asm__ volatile("yield");
+  } else {
+    sched_yield();
+  }
+#else
   sched_yield();
+#endif
   __sync_synchronize();
 }
 
@@ -1686,7 +1696,15 @@ void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
     }
   }
 
+#if defined(__SWITCH__)
+  // The SDK sets the priority and core mask of other threads (threading_switch.cpp
+  // maps pthread_t to a Horizon handle), so every thread registers its handle here.
+  RexSwitchRegisterCurrentThread();
+#endif
   start_routine();
+#if defined(__SWITCH__)
+  RexSwitchUnregisterCurrentThread();
+#endif
 
   {
     std::unique_lock<std::mutex> lock(thread->handle_.state_mutex_);
