@@ -1255,6 +1255,10 @@ class PosixCondition<Thread> : public PosixConditionBase {
       NotifyExternalWaiters();
     }
     if (is_current_thread) {
+#if defined(__SWITCH__)
+      // libnx pthread_exit reaches svcExitThread without C++ unwinding.
+      RexSwitchUnregisterCurrentThread();
+#endif
       pthread_exit(reinterpret_cast<void*>(exit_code));
     } else {
 #if REX_PLATFORM_ANDROID
@@ -1669,8 +1673,9 @@ thread_local PosixThread* current_thread_ = nullptr;
 #if defined(__SWITCH__)
 // The SDK sets the priority and core mask of other threads (threading_switch.cpp
 // maps pthread_t to a Horizon handle), so every thread registers its handle here.
-// The guard unregisters on every scope exit, including an exception from the start
-// routine.
+// The guard unregisters when the routine returns or unwinds. Terminate/Exit call
+// RexSwitchUnregisterCurrentThread directly before pthread_exit, which does not
+// unwind C++ destructors on libnx.
 struct SwitchThreadRegGuard {
   SwitchThreadRegGuard() { RexSwitchRegisterCurrentThread(); }
   ~SwitchThreadRegGuard() { RexSwitchUnregisterCurrentThread(); }
@@ -1777,6 +1782,9 @@ void Thread::Exit(int exit_code) {
     current_thread_->Terminate(exit_code);
   } else {
     // Should only happen with the main thread
+#if defined(__SWITCH__)
+    RexSwitchUnregisterCurrentThread();
+#endif
     pthread_exit(reinterpret_cast<void*>(exit_code));
   }
   // Function must not return

@@ -165,10 +165,11 @@ int pthread_setschedparam(pthread_t thread, int policy, const struct sched_param
    * param->sched_priority is not always a Horizon value: some callers pass a
    * POSIX ThreadPriority instead (kLowest=1, kBelowNormal=8, kNormal=16,
    * kAboveNormal=24, kHighest=32). In the Horizon scale (28-59, lower is
-   * higher priority) 1-32 are extreme priorities that preempt the render and
-   * game threads. Those values are mapped into the band below render (44) and
-   * main (45): 24/32 go to 48, everything else to 59 (0x3B, the guest
-   * time-sliced band). Values already in the application range pass through.
+   * higher priority) small positive values like 1-32 can be extreme priorities
+   * that preempt the render and game threads. Values outside [28, 59] map into
+   * the band below render (44) and main (45): 24 and above go to 48, lower or
+   * non-positive ones go to 59 (0x3B, the guest time-sliced band). Values
+   * already in [28, 59] pass through unchanged.
    */
   int prio = param->sched_priority;
   if (prio < 28 || prio > 59) {
