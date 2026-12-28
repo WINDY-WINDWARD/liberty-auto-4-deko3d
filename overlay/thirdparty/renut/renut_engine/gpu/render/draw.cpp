@@ -947,6 +947,199 @@ bool CardsProve(const u8 *data, size_t bytes, uint64_t proven, uint64_t hash) {
   return clean;
 }
 
+#if defined(__SWITCH__)
+// banjo-nx (2026-12-28): banjo_renut_exact_streams' hashes off the render thread. Every flush interval hashes the
+// cached copies' ranges again on the render thread (about 16 ms a frame). Two background workers now pre-hash the
+// ranges the last intervals hashed (hot_ring) into fixed slots of the interval's bank; ExactHash takes the worker's
+// hash when it is ready, waits for it when it was queued, and hashes synchronously anything not pre-hashed. The
+// checks, their results and the memo are unchanged: a worker's hash is the same ContentHash64 of the same bytes
+// within the same g_flush_serial interval as the memo's.
+extern "C" bool RexSwitchSetCurrentThreadPriorityOk(int priority);
+extern "C" bool RexSwitchPinCurrentThreadToCore(int core);
+
+constexpr uint32_t kPreBankSlots = 8192;
+constexpr uint32_t kPreIndexSize = 16384;  // power of two
+constexpr uint32_t kPreQueueSize = 16384;  // power of two
+constexpr uint32_t kHotRingSize = 4096;    // power of two
+
+// One range of one interval. state: 0 free (not queued, not in a worker), 1 owned by the queue or a worker, 2 hash
+// ready. The render thread writes serial, data and size before state 1; the worker writes hash before state 2 and
+// touches the slot no more. The render thread reuses only slots whose state is not 1.
+struct PreHashSlot {
+  std::atomic<int> state{0};
+  uint64_t serial = 0;
+  const void *data = nullptr;
+  size_t size = 0;
+  uint64_t hash = 0;
+};
+
+// One interval's slots and the index of the ranges queued in it (open addressing on data and size).
+struct PreHashBank {
+  PreHashSlot slots[kPreBankSlots];
+  int32_t index[kPreIndexSize];
+  uint32_t count = 0;   // entries in index
+  uint32_t cursor = 0;  // slot allocation scan hint
+};
+
+uint32_t PreKeyHash(const void *d, size_t n) {
+  const uintptr_t k = (reinterpret_cast<uintptr_t>(d) >> 4) ^ (uintptr_t(n) * 0x9E3779B1u);
+  return uint32_t((k ^ (k >> 12)) * 2654435761u) & (kPreIndexSize - 1u);
+}
+
+// Render thread only.
+int FindInBank(PreHashBank &b, const void *d, size_t n) {
+  uint32_t p = PreKeyHash(d, n);
+  for (uint32_t i = 0; i < kPreIndexSize; ++i, p = (p + 1u) & (kPreIndexSize - 1u)) {
+    const int32_t si = b.index[p];
+    if (si < 0)
+      return -1;
+    if (b.slots[si].data == d && b.slots[si].size == n)
+      return si;
+  }
+  return -1;
+}
+
+// Render thread only, after FindInBank returned -1 for the slot's range: the probe finds a free index entry.
+void InsertInBank(PreHashBank &b, int32_t si) {
+  uint32_t p = PreKeyHash(b.slots[si].data, b.slots[si].size);
+  for (uint32_t i = 0; i < kPreIndexSize; ++i, p = (p + 1u) & (kPreIndexSize - 1u)) {
+    if (b.index[p] < 0) {
+      b.index[p] = si;
+      ++b.count;
+      return;
+    }
+  }
+}
+
+// Fixed storage: no allocation per range or per interval. The queue holds only slots with state 1, so a pointer in it
+// never dangles.
+struct PreHashPool {
+  PreHashBank banks[2];
+  PreHashSlot *q[kPreQueueSize] = {};
+  uint32_t qhead = 0;
+  uint32_t qtail = 0;
+  uint32_t qcount = 0;
+  std::mutex mutex;
+  std::condition_variable cv;
+  std::atomic<int> worker_counter{0};
+  // Render thread only.
+  PreHashBank *cur_bank = nullptr;
+  uint64_t cur_serial = UINT64_MAX;
+  uint32_t hot_pos = 0;
+  struct HotKey {
+    const void *data;
+    size_t size;
+  };
+  HotKey hot_ring[kHotRingSize] = {};
+
+  void WorkerLoop() {
+    const int wid = worker_counter.fetch_add(1, std::memory_order_relaxed);
+    (void)RexSwitchSetCurrentThreadPriorityOk(0x3B);  // 59: the guest's time-sliced band
+    (void)RexSwitchPinCurrentThreadToCore(wid == 0 ? 2 : 3);
+    for (;;) {
+      PreHashSlot *s = nullptr;
+      {
+        std::unique_lock<std::mutex> lock(mutex);
+        cv.wait(lock, [this] { return qcount > 0; });
+        s = q[qhead];
+        q[qhead] = nullptr;
+        qhead = (qhead + 1u) & (kPreQueueSize - 1u);
+        --qcount;
+      }
+      s->hash = banjo::renut_gpu::ContentHash64(s->data, s->size);
+      s->state.store(2, std::memory_order_release);
+    }
+  }
+};
+
+PreHashPool *g_prehash_pool = nullptr;
+
+// The workers read g_prehash_pool and never GetPreHashPool(): a worker must not wait on the pool's own
+// initialization.
+void PreHashWorkerEntry() {
+  PreHashPool *p = g_prehash_pool;
+  p->WorkerLoop();
+}
+
+// Render thread only. Heap allocated once and intentionally never destroyed, so the workers never outlive it.
+PreHashPool &GetPreHashPool() {
+  static PreHashPool *const inst = new PreHashPool();
+  static std::once_flag once;
+  std::call_once(once, [] {
+    g_prehash_pool = inst;
+    for (int i = 0; i < 2; ++i)
+      banjo::renut_gpu::StartLongLivedThread(&PreHashWorkerEntry, 128 * 1024);
+  });
+  return *inst;
+}
+
+// Render thread only: starts 'serial's interval on its bank: queues the hot ring's ranges for the workers and indexes
+// only the slots actually queued. A range not queued stays out of the index and ExactHash hashes it synchronously.
+void BeginPreHashInterval(PreHashPool &pool, uint64_t serial) {
+  PreHashBank &b = pool.banks[serial & 1u];
+  pool.cur_bank = &b;
+  pool.cur_serial = serial;
+  b.count = 0;
+  b.cursor = 0;
+  for (uint32_t i = 0; i < kPreIndexSize; ++i)
+    b.index[i] = -1;
+  PreHashSlot *batch[kHotRingSize];
+  int32_t batch_slot_idx[kHotRingSize];
+  uint32_t batch_n = 0;
+  for (uint32_t r = 0; r < kHotRingSize; ++r) {
+    const void *d = pool.hot_ring[r].data;
+    const size_t n = pool.hot_ring[r].size;
+    if (!d || !n || FindInBank(b, d, n) >= 0)
+      continue;
+    int32_t si = -1;
+    for (uint32_t c = b.cursor; c < kPreBankSlots; ++c) {
+      if (b.slots[c].state.load(std::memory_order_relaxed) != 1) {
+        si = int32_t(c);
+        b.cursor = c + 1u;
+        break;
+      }
+    }
+    if (si < 0 && b.cursor > 0) {  // wrap round the slots still owned by the workers
+      const uint32_t end = b.cursor < kPreBankSlots ? b.cursor : kPreBankSlots;
+      for (uint32_t c = 0; c < end; ++c) {
+        if (b.slots[c].state.load(std::memory_order_relaxed) != 1) {
+          si = int32_t(c);
+          b.cursor = c + 1u >= kPreBankSlots ? 0 : c + 1u;
+          break;
+        }
+      }
+    }
+    if (si < 0)
+      continue;  // every slot is in a worker: ExactHash hashes this range synchronously
+    PreHashSlot &s = b.slots[si];
+    s.serial = serial;
+    s.data = d;
+    s.size = n;
+    s.state.store(1, std::memory_order_release);
+    batch[batch_n] = &s;
+    batch_slot_idx[batch_n] = si;
+    ++batch_n;
+  }
+  int pushed = 0;
+  {
+    std::lock_guard<std::mutex> lock(pool.mutex);
+    for (uint32_t u = 0; u < batch_n; ++u) {
+      if (pool.qcount < kPreQueueSize) {
+        pool.q[pool.qtail] = batch[u];
+        pool.qtail = (pool.qtail + 1u) & (kPreQueueSize - 1u);
+        ++pool.qcount;
+        batch_slot_idx[pushed++] = batch_slot_idx[u];
+      } else {
+        batch[u]->state.store(0, std::memory_order_release);  // not queued: free and never indexed
+      }
+    }
+  }
+  for (int u = 0; u < pushed; ++u)
+    InsertInBank(b, batch_slot_idx[u]);
+  pool.cv.notify_all();
+}
+#endif  // __SWITCH__
+
 uint64_t ExactHash(const void *data, size_t size) {
   const uintptr_t k = (reinterpret_cast<uintptr_t>(data) >> 4) ^ (uintptr_t(size) * 0x9E3779B1u);
   IntervalHash &e = g_interval_hashes[(k ^ (k >> 12)) & 4095];
@@ -954,8 +1147,39 @@ uint64_t ExactHash(const void *data, size_t size) {
     banjo::renut_gpu::CountExactMemoHit(size);
     return e.hash;
   }
+#if defined(__SWITCH__)
+  if (data == nullptr || size == 0) {
+    const uint64_t h = banjo::renut_gpu::ContentHash64(data, size);
+    e = {data, size, g_flush_serial, h};
+    return h;
+  }
+  PreHashPool &pool = GetPreHashPool();
+  pool.hot_ring[pool.hot_pos & (kHotRingSize - 1u)] = {data, size};
+  ++pool.hot_pos;
+  if (pool.cur_serial != g_flush_serial || !pool.cur_bank)
+    BeginPreHashInterval(pool, g_flush_serial);
+  PreHashBank &b = *pool.cur_bank;
+  const int si = FindInBank(b, data, size);
+  if (si >= 0) {
+    PreHashSlot &s = b.slots[si];
+    if (s.state.load(std::memory_order_acquire) == 1) {
+      for (int i = 0; i < 512 && s.state.load(std::memory_order_acquire) == 1; ++i)
+        __asm__ volatile("yield");
+      while (s.state.load(std::memory_order_acquire) == 1)
+        std::this_thread::sleep_for(std::chrono::microseconds(50));
+    }
+    const uint64_t h =
+        s.state.load(std::memory_order_acquire) == 2 ? s.hash : banjo::renut_gpu::ContentHash64(data, size);
+    e = {data, size, g_flush_serial, h};
+    return h;
+  }
+  const uint64_t h = banjo::renut_gpu::ContentHash64(data, size);
+  e = {data, size, g_flush_serial, h};
+  return h;
+#else
   e = {data, size, g_flush_serial, banjo::renut_gpu::ContentHash64(data, size)};
   return e.hash;
+#endif
 }
 
 uint64_t HashGuestStream(const StreamKey &key) {
