@@ -271,7 +271,8 @@ Changes in this build:
     1 ms so guest short timeouts do not spin.
 - Exact stream validation (`banjo_renut_exact_streams = true`) stays on. On
   Switch, cached vertex/index copy hashes now run on two background workers
-  (priority 59, preferred cores 2 and 3 with full process mask kept) starting
+  (priority 59 in the first build, priority 46 / 0x2E after commit `5bdcd94`, preferred cores 2 and 3
+  with full process mask kept) starting
   from first use in each `g_flush_serial` interval. A cached copy is never
   bound until its worker hash for the current serial completes and matches.
   Until then, draws use fresh guest data (indices read guest memory directly;
@@ -280,12 +281,13 @@ Changes in this build:
   jobs are skipped. Non-Switch keeps the original memoized `ExactHash`.
 - GPU cuts (`deko3d_perf_gpu_cuts`, default `true`): enables depth handover
   and precise/lazy depth resolve. Tiled cache setting is unchanged.
-- LSFG GPU savings and live control (LSFG off at boot by default via
-  `deko3d_lsfg_boot_mode = 0`; legacy `deko3d_lsfg_mode` no longer selects
-  boot mode):
+- LSFG GPU savings and live control (in that first build LSFG was off at
+  boot via `deko3d_lsfg_boot_mode = 0`, later changed to on by default; legacy
+  `deko3d_lsfg_mode` no longer selects boot mode):
   - Wave-sorted LSFG dispatches (`lsfg_order.h`) and precomputed phase
     bindings with hazard fallback.
-  - Generator internal height default `deko3d_lsfg_max_height = 480`,
+  - Generator internal height default `deko3d_lsfg_max_height = 480` in that
+    first build (`540` with a `500` floor after `5bdcd94`),
     upscaled on present with `Blit` (scene itself still renders at native
     1280x720). Generator dispatches use `(gw, gh)` dimensions.
   - Shown-frame counting uses acquire counts. Swapchain compression is off
@@ -313,3 +315,54 @@ Hardware verification status: **not run on console yet.** The console was
 offline and was never contacted or modified during this work. Real FPS on
 hardware, the on-screen counter, and Status Monitor FPS remain unverified
 until a console run.
+
+### First console run result (`b8bb28c9...`)
+
+Hardware test on 2026-12-28. Clocks reached CPU 1785 MHz, GPU 921 MHz, memory
+1600 MHz (sys-clk accepted all three). SaltyNX shared FPS block published at
+0.05 s and received per-frame `Latir` updates. Precompile and cached DKSH
+shaders loaded (1070 variants, 0 uam compiles at startup). Real FPS regressed
+in gameplay from about 15.4-15.8 to about 9-13.5 before LSFG, and about 8-13.6
+real (about 2x shown) with LSFG on.
+
+Cause found in `gta4.log` and `rex_perfil.log`: `g_flush_serial` advances on
+every GPU kick (about 80-100 kicks/s, 6-8 per frame). Hash workers at
+priority 59 were starved by guest threads at priorities 48-59, so most jobs
+were orphaned at the next kick before hashing. Cached copies stayed unproven
+and draws converted fresh vertex data every interval (`fills` rose from
+0.02 ms to 20-44 ms/frame and `geometry` from 4.6 ms to 14-24 ms/frame).
+Render thread CPU on core 1 rose from 73% to about 93%.
+
+LSFG also rejected `deko3d_lsfg_max_height = 480` (`LSFG rejected: an output
+extent the chain rounds away to nothing`). At quarter flow (`1/4`),
+`graph::evaluate` rounds an internal image height to 0 below `gh = 500`
+(minimum passing height is 500 for `(888, 500)`; verified by running upstream
+`image_graph.cpp` on host). LSFG only initialized after `lsfg_max_height` was
+raised to 720 in Ultrahand.
+
+### Second build for console (`5bdcd94`)
+
+Changes on top of `bc79a36`:
+
+- `deko3d_lsfg_boot_mode` default `1` (LSFG mode 1 on at boot, x2) and
+  `deko3d_lsfg_max_height` default `540`, with `max_h` clamped to at least
+  `500` in the bridge so quarter flow cannot reject the extent. Generated
+  frames at `(gw, gh)` are upscaled to 1280x720 on present with `Blit`.
+  `deko3d_lsfg_performance` stays `true` (light network). Ultrahand `GTA IV`
+  flow height options are `540p`, `576p`, `720p` (480p removed).
+- Exact-hash workers run at priority `46` (`0x2E`: preempts guest worker
+  threads at 48 and 59, below main 45 and render 44). Condition variable
+  tracks `sleepers` under `mutex` and calls `notify_one` only when
+  `sleepers > 0`, and workers take up to 64 jobs per wake. Exact stream
+  validation and the never-bind-unproven rule are unchanged.
+- Deploy `perf_menu.ini` defaults: `fps_overlay = 1`, `lsfg_mode = 1`,
+  `lsfg_quality = 1`, `lsfg_max_height = 540`.
+
+Built `gta4nx.nro`:
+
+- Size: `48,290,625` bytes
+- SHA-256: `df49c71fa16b57155859d0681ad49420a65b148c2f69a7b84f2b0ae49533e637`
+- `verify_repo.py` and `git diff main...HEAD --check` passed. Link libraries
+  unchanged (`libdeko3d.a`, `libplume.a`, no `libvulkan.a` or `libnvk.a`).
+
+Hardware result for this second NRO is not yet recorded.
