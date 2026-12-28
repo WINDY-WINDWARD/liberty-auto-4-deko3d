@@ -961,6 +961,8 @@ bool CardsProve(const u8 *data, size_t bytes, uint64_t proven, uint64_t hash) {
   return clean;
 }
 
+enum class ExactJobState { kPending, kSame, kStale };
+
 #if defined(__SWITCH__)
 // banjo-nx (2026-12-28): banjo_renut_exact_streams' interval hashes run on two background workers. At a cached
 // copy's first use after a kick (g_flush_serial change) a worker hashes the guest range starting from that first
@@ -969,41 +971,42 @@ bool CardsProve(const u8 *data, size_t bytes, uint64_t proven, uint64_t hash) {
 // draws in this interval bind the cached copy as before. A mismatch drops the copy as the sync check did, and
 // render thread hashing of cached copies drops out of the draw loop. The cached copy is NEVER bound while its
 // check for this interval is still pending, so no stale cached copy can be drawn.
-enum class ExactJobState { kPending, kSame, kStale };
-
 extern "C" bool RexSwitchSetCurrentThreadPriorityOk(int priority);
-extern "C" bool RexSwitchPinCurrentThreadToCore(int core);
+extern "C" bool RexSwitchSetCurrentThreadCore(int core);
 
 struct ExactJobPool {
   std::mutex mutex;
   std::condition_variable cv;
   std::vector<std::shared_ptr<ExactHashJob>> queue;
   size_t head = 0;
-  bool sleeping = false;
+  std::atomic<size_t> outstanding{0};  // queued jobs not yet moved into a worker batch
   std::atomic<int> worker_counter{0};
 
   void WorkerLoop() {
     const int wid = worker_counter.fetch_add(1, std::memory_order_relaxed);
-    (void)RexSwitchSetCurrentThreadPriorityOk(0x3B);  // 59: guest time-sliced band, below main and render
-    (void)RexSwitchPinCurrentThreadToCore(wid == 0 ? 2 : 3);
+    (void)RexSwitchSetCurrentThreadPriorityOk(0x3B);  // 59: guest time-sliced band, below main (45) and render (44)
+    (void)RexSwitchSetCurrentThreadCore(wid == 0 ? 2 : 3);  // preferred core only: keeps full process mask
     std::vector<std::shared_ptr<ExactHashJob>> batch;
     for (;;) {
       {
         std::unique_lock<std::mutex> lock(mutex);
-        sleeping = true;
         cv.wait(lock, [this] { return head < queue.size(); });
-        sleeping = false;
         const size_t avail = queue.size() - head;
         const size_t n = avail < 32u ? avail : 32u;
         for (size_t i = 0; i < n; ++i)
           batch.push_back(std::move(queue[head + i]));
         head += n;
+        outstanding.fetch_sub(n, std::memory_order_relaxed);
         if (head == queue.size()) {
           queue.clear();
           head = 0;
         }
       }
       for (const auto &job : batch) {
+        // Once in the worker's batch, only the cached entry's slot holds another reference, and the render
+        // thread never adds one. use_count() <= 1 means the slot was reset: no reader remains, so skip it.
+        if (job.use_count() <= 1)
+          continue;
         job->hash = banjo::renut_gpu::ContentHash64(job->data, job->size);
         job->state.store(1, std::memory_order_release);
       }
@@ -1012,14 +1015,12 @@ struct ExactJobPool {
   }
 
   void Submit(const std::shared_ptr<ExactHashJob> &job) {
-    bool notify = false;
     {
       std::lock_guard<std::mutex> lock(mutex);
       queue.push_back(job);
-      notify = sleeping;
+      outstanding.fetch_add(1, std::memory_order_relaxed);
     }
-    if (notify)
-      cv.notify_all();
+    cv.notify_one();
   }
 };
 
@@ -1052,12 +1053,15 @@ ExactJobState PollExactJob(std::shared_ptr<ExactHashJob> &slot, const void *data
     slot.reset();
   }
   if (!slot) {
+    ExactJobPool &pool = GetExactJobPool();
+    if (pool.outstanding.load(std::memory_order_relaxed) >= 4096u)
+      return ExactJobState::kPending;  // worker backlog full: draw fresh guest data and retry next draw
     auto job = std::make_shared<ExactHashJob>();
     job->data = data;
     job->size = size;
     job->serial = serial;
     slot = job;
-    GetExactJobPool().Submit(job);
+    pool.Submit(job);
     return ExactJobState::kPending;
   }
   if (slot->state.load(std::memory_order_acquire) != 1)
@@ -1076,6 +1080,14 @@ uint64_t ExactHash(const void *data, size_t size) {
   }
   e = {data, size, g_flush_serial, banjo::renut_gpu::ContentHash64(data, size)};
   return e.hash;
+}
+
+// Non-Switch: synchronous interval-memoized check, never pending.
+ExactJobState PollExactJob(std::shared_ptr<ExactHashJob> &slot, const void *data, size_t size,
+                           uint64_t expected_hash, uint64_t serial) {
+  (void)slot;
+  (void)serial;
+  return ExactHash(data, size) == expected_hash ? ExactJobState::kSame : ExactJobState::kStale;
 }
 #endif  // __SWITCH__
 
