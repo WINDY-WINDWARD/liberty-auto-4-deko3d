@@ -43,8 +43,7 @@ REXCVAR_DEFINE_BOOL(gta4_renut_noncpu_enhancements, true, "GTA IV enhancements",
                     "Master of the non-CPU keys of Renut's renderer (banjo_renut_* keys of the non-CPU group)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_INT32(gta4_renut_render_height, 720, "GTA IV",
-                     "Render height of Renut's renderer in lines, docked and handheld (720 = the game's own)")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+                     "Render height of Renut's renderer in lines, docked and handheld (720 = the game's own)");
 
 std::atomic<uint64_t> g_sa2_game_frames{0};
 

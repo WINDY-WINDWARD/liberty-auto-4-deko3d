@@ -35,4 +35,14 @@ void Drain();
 // LSFG compute pipeline and hands the real + generated frames to the present thread.
 void SubmitFrame(plume::Deko3DSwapChain* swap, const DkImage& real);
 
+// Effective live LSFG mode: 0 off, 1-3 modes. Independent of the toml
+// deko3d_lsfg_mode key.
+int Mode();
+
+// Sets the live LSFG mode, clamped to 0..3.
+void SetMode(int mode);
+
+// Number of swapchain images the LSFG present thread has acquired to display.
+uint64_t ShownAcquireCount();
+
 }  // namespace renut::gpu::lsfg_bridge

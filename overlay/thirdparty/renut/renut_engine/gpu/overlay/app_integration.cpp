@@ -6,11 +6,14 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
+#include <string>
 #include <thread>
 #include <utility>
 
 #include <imgui.h>
+#include <rex/cvar.h>
 #include <rex/runtime.h>
 #include <rex/ui/imgui_dialog.h>
 #include <rex/ui/imgui_drawer.h>
@@ -23,13 +26,21 @@
 #include "renut_engine/gpu/overlay/overlay_ui.h"
 #include "renut_engine/gpu/backend/video.h"
 
+// Guest frames the game has presented (gta4_renut_compat.cpp, incremented on
+// every guest D3DDevice_Swap).
+extern std::atomic<uint64_t> g_sa2_game_frames;
+
 namespace renut::gpu {
+
+REXCVAR_DEFINE_BOOL(gta4_fps_overlay, true, "GTA IV/Performance",
+                    "Show the on-screen FPS overlay.");
 
 namespace {
 
-// On-screen FPS counter, shown while /switch/gta4nx/fps_overlay.flag exists.
-// The rate of presented swap images comes from the LSFG present worker when
-// it is active, and the real frame rate comes from Video::PresentCount.
+// On-screen FPS counter, shown while gta4_fps_overlay is set or
+// /switch/gta4nx/fps_overlay.flag exists. The real frame rate comes from
+// g_sa2_game_frames (guest swaps), and the shown frame rate from the swapchain
+// images the LSFG present thread acquires while it is active.
 class FpsOverlayDialog : public rex::ui::ImGuiDialog {
 public:
   explicit FpsOverlayDialog(rex::ui::ImGuiDrawer *drawer) : ImGuiDialog(drawer) {}
@@ -38,12 +49,19 @@ protected:
   void OnDraw(ImGuiIO &io) override {
     if (io.DisplaySize.x <= 0.0f || io.DisplaySize.y <= 0.0f)
       return;
-    const uint64_t real_count = Video::PresentCount();
-    const uint64_t shown_count = lsfg_bridge::PresentedCount();
+    const uint64_t real_count = g_sa2_game_frames.load(std::memory_order_relaxed);
+    const uint64_t shown_count = lsfg_bridge::ShownAcquireCount();
     const bool lsfg_on = lsfg_bridge::Active();
     const auto now = std::chrono::steady_clock::now();
     if (!started_) {
       started_ = true;
+      start_ = now;
+      last_real_ = real_count;
+      last_shown_ = shown_count;
+      last_lsfg_on_ = lsfg_on;
+    } else if (lsfg_on != last_lsfg_on_) {
+      // LSFG toggled: start a new window so the shown baseline is clean.
+      last_lsfg_on_ = lsfg_on;
       start_ = now;
       last_real_ = real_count;
       last_shown_ = shown_count;
@@ -79,25 +97,124 @@ protected:
 
 private:
   bool started_ = false;
+  bool last_lsfg_on_ = false;
   uint64_t last_real_ = 0, last_shown_ = 0;
   double real_fps_ = 0.0, shown_fps_ = 0.0;
   std::chrono::steady_clock::time_point start_{};
 };
 
+// Trims leading and trailing spaces, tabs, CR and LF.
+std::string TrimAscii(std::string s) {
+  const size_t begin = s.find_first_not_of(" \t\r\n");
+  if (begin == std::string::npos)
+    return {};
+  const size_t end = s.find_last_not_of(" \t\r\n");
+  return s.substr(begin, end - begin + 1);
+}
+
+// Integer value of a perf_menu.ini value, or -1 when it is not a number.
+// allow_bool_words also accepts "true" (1) and "false" (0).
+int ParsePerfInt(const std::string &v, bool allow_bool_words) {
+  if (allow_bool_words) {
+    if (v == "true")
+      return 1;
+    if (v == "false")
+      return 0;
+  }
+  char *end = nullptr;
+  const long n = std::strtol(v.c_str(), &end, 10);
+  if (end == v.c_str() || *end != '\0')
+    return -1;
+  return int(n);
+}
+
+// Reads sdmc:/switch/gta4nx/perf_menu.ini ([perf] section) every 500 ms on the
+// calling pump thread and applies the changed, validated keys. No thread is
+// created. A missing file is ignored silently.
+void PollPerfMenu() {
+  static std::chrono::steady_clock::time_point next_poll{};
+  const auto now = std::chrono::steady_clock::now();
+  if (now < next_poll)
+    return;
+  next_poll = now + std::chrono::milliseconds(500);
+  FILE *f = std::fopen("sdmc:/switch/gta4nx/perf_menu.ini", "r");
+  if (!f)
+    return;
+  int fps_overlay = -1, lsfg_mode = -1, lsfg_quality = -1, lsfg_max_height = -1,
+      gpu_profile = -1;
+  char buf[256];
+  bool in_perf = true;  // Flat key=value files without a section also count.
+  while (std::fgets(buf, sizeof buf, f)) {
+    const std::string line = TrimAscii(buf);
+    if (line.empty() || line[0] == ';' || line[0] == '#')
+      continue;
+    if (line[0] == '[') {
+      in_perf = (line == "[perf]");
+      continue;
+    }
+    if (!in_perf)
+      continue;
+    const size_t eq = line.find('=');
+    if (eq == std::string::npos)
+      continue;
+    const std::string key = TrimAscii(line.substr(0, eq));
+    const std::string value = TrimAscii(line.substr(eq + 1));
+    if (key == "fps_overlay")
+      fps_overlay = ParsePerfInt(value, true);
+    else if (key == "lsfg_mode")
+      lsfg_mode = ParsePerfInt(value, false);
+    else if (key == "lsfg_quality")
+      lsfg_quality = ParsePerfInt(value, true);
+    else if (key == "lsfg_max_height")
+      lsfg_max_height = ParsePerfInt(value, false);
+    else if (key == "gpu_profile")
+      gpu_profile = ParsePerfInt(value, false);
+  }
+  std::fclose(f);
+  static struct {
+    int fps_overlay = -1, lsfg_mode = -1, lsfg_quality = -1, lsfg_max_height = -1,
+        gpu_profile = -1;
+  } last_applied;
+  if ((fps_overlay == 0 || fps_overlay == 1) && fps_overlay != last_applied.fps_overlay) {
+    rex::cvar::SetFlagByName("gta4_fps_overlay", fps_overlay ? "true" : "false");
+    last_applied.fps_overlay = fps_overlay;
+  }
+  if (lsfg_mode >= 0 && lsfg_mode <= 3 && lsfg_mode != last_applied.lsfg_mode) {
+    lsfg_bridge::SetMode(lsfg_mode);
+    last_applied.lsfg_mode = lsfg_mode;
+  }
+  if ((lsfg_quality == 0 || lsfg_quality == 1) &&
+      lsfg_quality != last_applied.lsfg_quality) {
+    rex::cvar::SetFlagByName("deko3d_lsfg_performance", lsfg_quality ? "true" : "false");
+    last_applied.lsfg_quality = lsfg_quality;
+  }
+  if (lsfg_max_height >= 360 && lsfg_max_height <= 1080 &&
+      lsfg_max_height != last_applied.lsfg_max_height) {
+    rex::cvar::SetFlagByName("deko3d_lsfg_max_height", std::to_string(lsfg_max_height));
+    last_applied.lsfg_max_height = lsfg_max_height;
+  }
+  if (gpu_profile >= 0 && gpu_profile <= 600 && gpu_profile != last_applied.gpu_profile) {
+    rex::cvar::SetFlagByName("renut_gpu_profile", std::to_string(gpu_profile));
+    last_applied.gpu_profile = gpu_profile;
+  }
+}
+
 void UpdateFpsDialog(rex::ui::ImGuiDrawer *drawer) {
   if (!drawer)
     return;
+  PollPerfMenu();
   static FpsOverlayDialog *dialog = nullptr;
-  static bool on = false;
+  static bool flag_on = false;
   static std::chrono::steady_clock::time_point next_check{};
   const auto now = std::chrono::steady_clock::now();
   if (next_check.time_since_epoch().count() == 0 || now >= next_check) {
     next_check = now + std::chrono::milliseconds(250);
     FILE *f = std::fopen("sdmc:/switch/gta4nx/fps_overlay.flag", "rb");
-    on = f != nullptr;
+    flag_on = f != nullptr;
     if (f)
       std::fclose(f);
   }
+  const bool on = REXCVAR_GET(gta4_fps_overlay) || flag_on;
   if (on && !dialog) {
     dialog = new FpsOverlayDialog(drawer);
     drawer->AddDialog(dialog);

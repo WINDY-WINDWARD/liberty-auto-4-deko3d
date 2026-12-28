@@ -98,7 +98,7 @@ int main(int argc, char* argv[]) {
   }
   rex::InitLoggingEarly();
   REXLOG_INFO("Switch: romfs mount 0x{:X}", romfs_result);
-  // Clocks (switch_apm.cpp): CPU 1785 / GPU 768 / memory 1600 MHz, the
+  // Clocks (switch_apm.cpp): CPU 1785 / GPU 921 / memory 1600 MHz, the
   // console's own boost and docked table, set with clkrst and kept by the
   // profile thread. With relogios_normais.flag on the SD: only the official
   // apm handheld profile (GPU 460.8 MHz), as before.
@@ -106,7 +106,7 @@ int main(int argc, char* argv[]) {
     RexSwitchApmPedirGpuMhz(460);
     RexSwitchApmAplicar();
   } else {
-    RexSwitchRelojesPedir(1785, 768, 1600);
+    RexSwitchRelojesPedir(1785, 921, 1600);
   }
 
   int result;
