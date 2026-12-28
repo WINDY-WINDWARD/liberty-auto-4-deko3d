@@ -507,4 +507,49 @@ Built `gta4nx.nro` (eighth build, commit `414fe8e`):
 
 - Size: `48,810,817` bytes
 - SHA-256: `2a64b5147307e7b2a216b6eca234212f2df63f5f30f425e6ab410c3361fe719f`
-- `verify_repo.py` passed, both verifier reviews APPROVE. Hardware result not yet recorded.
+- `verify_repo.py` passed, both verifier reviews APPROVE.
+
+Hardware result for the eighth NRO (2026-12-28): user confirmed the black water,
+tail lights, and cab-window reflections are fixed (so `deko3d_perf_gpu_cuts`'s
+depth handover / precise / lazy depth-resolve shortcuts were their cause).
+User saw a big FPS hit in the first part of the run and reported part of the
+run was on battery and part on charger. Logs and `rex_perfil.log` `relojes`
+proved why: from `18:09:40` to `18:11:49` (`charger 0`, `enough power no`)
+Horizon capped GPU at **460.8 MHz** (half of 921.6 MHz) and GPU frame time was
+63-75 ms (12.7-14.8 real FPS). At `18:11:49` the charger was plugged in
+(`charger 1`, `enough power yes`), GPU jumped to **921.6 MHz**, CPU to
+2091 MHz, and GPU frame time immediately dropped to **27-45 ms** on the same
+NRO and config. On charger (`18:12:00` to `18:13:10`), real FPS was 13.9-16.9
+(`Swap to Swap` 59-72 ms) with GPU ~45 ms, render thread busy 33-45 ms,
+`present` only ~1.8 ms, and render thread idle ~35% waiting for queued draws.
+Thread CPU: main (core 0, prio 45) ~65% with ~22 ms/frame blocked; XAudio2
+(prio 48, mask `0xF`) ~61% plus XMA Decoder ~25% at prio 48 roaming over all
+cores and preempting priority-59 guest workers (mask `0xD` excluded them from
+core 1).
+
+### Ninth build (`5c9839f`)
+
+Changes:
+- Lossless `banjo_deko3d_precise_depth_resolve = true` only (skips depth
+  decompression of unchanged depth images bound read-only dozens of times per
+  frame by lighting passes; `plume_deko3d.h:1547` documents no pixel change),
+  while `deko3d_perf_gpu_cuts`, `banjo_deko3d_depth_handover`, and
+  `banjo_deko3d_lazy_depth_resolve` stay `false` to keep reflections clean.
+- `tiled_cache` stays `false` (`banjo_deko3d_tiled_cache = false` and
+  `perf_menu.ini` `tiled_cache = 0`).
+- `RexSetGuestThreadCoreLayout(0, 0xF, 2)`: priority-59 guest workers allowed on
+  all cores with round-robin preferred 0-3 so they fill core 1's ~24 ms/frame
+  idle gaps (render 44 and main 45 preempt them instantly).
+- Non-strict core-3 pin in `RexSwitchPinCurrentThreadToProcessCore` now uses
+  mask `(0xC & process_mask) | only` (cores 2-3, prefer 3) for XAudio2, XMA
+  Decoder and Audio Worker at priority 48, keeping them off core 0 and core 1
+  without starving on core 3 alone.
+- Skips `PhaseScope(ExactStreams)` timer construction on render thread when
+  the stream/index range is already proven in this flush interval (exact
+  checks and `CacheCheckDue` fallback unchanged).
+
+Built `gta4nx.nro` (ninth build, commit `5c9839f`):
+
+- Size: `48,810,817` bytes
+- SHA-256: `88e5ed16709fd407f16a08654cd8b8296784bb4c7d7904caca17efcfa4895c31`
+- `verify_repo.py` passed, verifier APPROVE. Hardware result not yet recorded.
