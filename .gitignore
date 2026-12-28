@@ -21,3 +21,5 @@ Thumbs.db
 aes_key.bin
 deko3d_shaders.bin
 pipeline_list.bin
+
+.worktrees/
