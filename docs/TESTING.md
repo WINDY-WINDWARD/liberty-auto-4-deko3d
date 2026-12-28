@@ -434,4 +434,35 @@ Built `gta4nx.nro` (fifth build):
 
 - Size: `48,417,601` bytes
 - SHA-256: `d2163ce074ee8695e73e3bb8c5467ab98f1265c8f739e19f48f1c619598ec6d6`
+- `verify_repo.py` passed.
+
+Hardware result for the fifth NRO (2026-12-28, unprofiled: `gpu_profile = 0`,
+`perfil_pilas.flag` removed): held a steady 22.83 real FPS plateau for about
+2.5 minutes (`15:51:49` to `15:54:29`, render thread busy about 15.9 ms/frame,
+GPU about 41.0 ms/frame, present wall about 28.5 ms/frame). Driving averaged
+about 14-18 real FPS with dips to 11-14 (`draw` 30-63 ms/frame, exact checks
+7-19 ms/frame, GPU 43-57 ms/frame). `cached streams` showed about 2.8-5.2 GB of
+guest streams hashed per 10 s with 0 interval memo hits (the 4,096-entry
+direct-mapped table and per-kick `proven_flush` interval). The core layout
+`0,2,3` applied as logged; XAudio2 ran at priority 48 preferring core 3.
+`deko3d: 1280x1280` shadow pass remained about 12.5 ms of GPU time.
+
+### Sixth build (`e39a9ab`)
+
+Changes: exact `ColorOverDepthLocked` memo in `surfaces.cpp` keyed by
+`(depth, g_surface_epoch, g_surface_write_clock, depth->restored_clock)`;
+`ExactHash` interval memo widened to 16,384 entries with 64-bit Fibonacci hash
+mixing (same exact key and `g_flush_serial` guard); `BindStreams` L2-only
+(`pldl2keep`) prefetch of used streams' guest hash ranges before exact checks;
+`sub_821DFFE8` and `gta4_draw_distance_guest.inc` allow
+`gta4_draw_distance_scale != 1.0` under Renut (stock 1.0 path stays pure retail,
+restores 1.0f input on return) with `gta4_draw_distance_scale = 0.8` in root
+config and live `draw_distance` key in `perf_menu.ini` (`PollPerfMenu`). Draw
+population keys stay 1.0, `banjo_renut_exact_streams` stays true. Two verifier
+rounds run: round 1 findings fixed in `e39a9ab`, round 2 APPROVE.
+
+Built `gta4nx.nro` (sixth build):
+
+- Size: `48,810,817` bytes
+- SHA-256: `8757cde1071cf571bb29c0f794d119d2f4417f9c395c1304b6b15cea3eea5083`
 - `verify_repo.py` passed. Hardware result not yet recorded.
