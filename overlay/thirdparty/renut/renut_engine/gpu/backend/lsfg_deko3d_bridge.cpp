@@ -725,7 +725,6 @@ void Drain() {
       st.interval_now = 1;
     }
   }
-  if (st.gen) st.gen->Reset();
 }
 
 void SubmitFrame(plume::Deko3DSwapChain* swap, const DkImage& real) {
@@ -748,8 +747,11 @@ void SubmitFrame(plume::Deko3DSwapChain* swap, const DkImage& real) {
   {
     std::unique_lock lock(st.mutex);
     st.cv.wait(lock, [&] { return !st.busy[k]; });
+    // Reset history on the render thread when LSFG is switched back on.
+    const bool was_inactive = !st.active;
     st.swap = swap;
     st.active = true;
+    if (was_inactive && st.gen) st.gen->Reset();
   }
   const DkImageFormat format = swap->textures[0]->format;
   const uint32_t max_h = uint32_t(REXCVAR_GET(deko3d_lsfg_max_height));
