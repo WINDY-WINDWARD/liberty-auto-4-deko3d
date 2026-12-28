@@ -400,4 +400,38 @@ Built `gta4nx.nro`:
 - `verify_repo.py` and `git diff --check` passed. `draw.cpp` diff vs `main` is
   empty.
 
-Hardware result for this third NRO is not yet recorded.
+Hardware result for this third NRO (2026-12-28): user reported driving
+smoother at about 14 real FPS with dips to 7-9 on collisions and 20-22 only
+indoors. Logs confirmed `fills` back to 0.0-0.9 ms/frame. Render thread `lr`
+samples showed `ContentHash64` exact stream hashing as the top CPU work item
+(about 10-15 ms/frame) and guest main largely waiting/waking on address waits.
+`GPU profile` averaged about 50.6 ms/frame in gameplay (`1280x720 color+depth`
+26.8 ms, `1280x1280 depth` shadow pass 13.5 ms, resolves plus depth resolves
+about 7.7 ms). GPU pass breakdown kept `Draw` bound by GPU about 45-55 ms.
+
+### Fourth and fifth builds (`0b57570`, `0835179`)
+
+Fourth build (`0b57570`) enabled Maxwell tiled cache (`banjo_deko3d_tiled_cache`
+default true), `dataOnlyInvalidate`, `vsInputMask`, `decompressMerge`,
+`blendWordsNeeded`, `srgbRegisterKept` and PMULL `pldl1keep` prefetch at +1024
+bytes. `perf_menu.ini` can live-toggle `tiled_cache`, `data_only_inv`,
+`vs_input_mask`. NRO SHA-256 `6743183476dd7a13df3fc073e6a792c89696cdab37a8cb8608c75a56235c7ac3`
+(48,417,601 bytes). Indoor GPU time fell from about 45 ms to about 40-42 ms
+(22.3-22.6 real FPS indoors). Driving measured 13-18 real FPS (several 17-19
+windows) with exact hash checks still about 11-16 ms/frame on render thread
+and game `Swap` to `Swap` 60-77 ms with collision spikes to 105-123 ms.
+
+Fifth build (`0835179`) rebalances guest thread cores from mask `0xE`
+(preferred 2 for all, so core 0 sat about 38% idle and workers piled on core 2
+and spilled onto render thread's core 1) to mask `0xD` (cores 0, 2, 3: core 0
+allowed, render core 1 kept free of guest workers) with round-robin preferred
+cores across 0, 2, 3. `switch_core3_priority` default is now `48` (XAudio2
+below render 44 and main 45 instead of tying render at 44). Diagnostic
+profilers (`perfil_pilas.flag` and `gpu_profile`) were turned off on SD for an
+unprofiled FPS measurement.
+
+Built `gta4nx.nro` (fifth build):
+
+- Size: `48,417,601` bytes
+- SHA-256: `d2163ce074ee8695e73e3bb8c5467ab98f1265c8f739e19f48f1c619598ec6d6`
+- `verify_repo.py` passed. Hardware result not yet recorded.
