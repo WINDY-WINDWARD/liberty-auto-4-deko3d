@@ -196,13 +196,21 @@ on console hardware is not yet verified.
 
 ## 5. On-screen FPS display
 
-The NRO draws an FPS counter with the SDK's ImGui overlay when
-`sdmc:/switch/gta4nx/fps_overlay.flag` exists. It shows the shown frame rate
-and, when LSFG is active, the real frame rate below it. The Ultrahand package
-`/switch/.packages/LSFG/package.ini` has a `GTA4 FPS Overlay` option that
-creates or deletes this flag file while the game is running. The package's
-GTA IV frame generation and quality options now write `deko3d_lsfg_mode` and
-`deko3d_lsfg_performance`.
+The NRO draws an FPS counter with the SDK's ImGui overlay. It is on by default
+(`gta4_fps_overlay = true`) and also turns on if
+`sdmc:/switch/gta4nx/fps_overlay.flag` exists. With LSFG off it shows one
+line, `FPS`, measured from guest `D3DDevice_Swap` calls (`g_sa2_game_frames`).
+With LSFG on it shows `FPS` (frames shown on the display, counted when the
+present queue acquires swapchain images) and `real` (guest swap rate).
+
+The game reads `sdmc:/switch/gta4nx/perf_menu.ini` (`[perf]` section) every
+500 ms. Supported keys are `fps_overlay` (0/1), `lsfg_mode` (0-3, calls
+`lsfg_bridge::SetMode`), `lsfg_quality` (0/1 -> `deko3d_lsfg_performance`),
+`lsfg_max_height` (360-1080 -> `deko3d_lsfg_max_height`), and `gpu_profile`
+(`renut_gpu_profile`). The Ultrahand package
+`/switch/.packages/LSFG/package.ini` `GTA IV` options write these keys with
+`set-ini-val /switch/gta4nx/perf_menu.ini perf <key> <value>` so mode,
+quality, generator height, and the FPS overlay change live without a restart.
 
 NRO SHA-256 `0afdf1e2d6a3be78e0f4f97ed798fe97cbaa1c4de28a88d9696ec202e8bf3be0`
 (48,380,737 bytes) was deployed with the FPS overlay and package change.
@@ -227,3 +235,81 @@ On the console:
 7. Report the NRO commit, console model, firmware/Atmosphere version, exact
    steps, and relevant `sdmc:/switch/gta4nx/gta4.log` lines. Remove personal
    data and do not attach game files.
+
+## 6. Real-30 FPS optimization build (2026-12-28)
+
+Code commit: `bc79a367bce5062d250bb0baa348de3ad69f3547` on branch
+`perf-30-real-fps` (cut from `main` at `1c9c5d6`). Built with
+`scripts/build.sh` and `cmake --build` under WSL2 Debian (devkitA64 15.2.0).
+The link line contains `libdeko3d.a` and `libplume.a` and contains no
+`libvulkan.a` or `libnvk.a`. Renut runs on plume/deko3d only. No Vulkan
+driver or renderer is active.
+
+Built NRO (`gta4nx.nro`):
+
+- Size: `48,290,625` bytes
+- SHA-256: `b8bb28c9d7f2656b419ae78a88e97f8a10ffef3f05158bff66296bbe0a66a432`
+
+Changes in this build:
+
+- Clocks: requests CPU 1785 MHz, GPU 921 MHz (previously capped at 768 MHz),
+  and memory 1600 MHz. Removed the init-only latch on
+  `gta4_renut_render_height`.
+- Thread scheduling and contention:
+  - `pthread_setschedparam` maps out-of-band priorities into Horizon values
+    (48 for 24 and above, 59 for below 24) and passes 28-59 through. Earlier
+    this prevented host threads at priority 44-59 from being preempted by
+    threads given POSIX priority 1-32. A Switch thread handle registry backs
+    cross-thread priority calls.
+  - `RexSetGuestThreadCoreLayout` is now implemented (it was a stub): guest
+    main thread prefers core 0, other guest threads use mask `0xE` with
+    preferred core 2 and priority capped at 48. Host audio and kernel
+    threads are skipped, and masks intersect the process core mask.
+  - Yield backoff in `MaybeYield` reduces zero-length `svcSleepThread(0)`
+    loops (about 58,000/s before).
+  - `TimeoutTicksToMs` rounds sub-millisecond negative wait timeouts up to
+    1 ms so guest short timeouts do not spin.
+- Exact stream validation (`banjo_renut_exact_streams = true`) stays on. On
+  Switch, cached vertex/index copy hashes now run on two background workers
+  (priority 59, preferred cores 2 and 3 with full process mask kept) starting
+  from first use in each `g_flush_serial` interval. A cached copy is never
+  bound until its worker hash for the current serial completes and matches.
+  Until then, draws use fresh guest data (indices read guest memory directly;
+  vertex streams are freshly converted and deduplicated per frame). Mismatch
+  drops the copy as before. Queue backlog is capped at 4096 jobs and orphaned
+  jobs are skipped. Non-Switch keeps the original memoized `ExactHash`.
+- GPU cuts (`deko3d_perf_gpu_cuts`, default `true`): enables depth handover
+  and precise/lazy depth resolve. Tiled cache setting is unchanged.
+- LSFG GPU savings and live control (LSFG off at boot by default via
+  `deko3d_lsfg_boot_mode = 0`; legacy `deko3d_lsfg_mode` no longer selects
+  boot mode):
+  - Wave-sorted LSFG dispatches (`lsfg_order.h`) and precomputed phase
+    bindings with hazard fallback.
+  - Generator internal height default `deko3d_lsfg_max_height = 480`,
+    upscaled on present with `Blit` (scene itself still renders at native
+    1280x720). Generator dispatches use `(gw, gh)` dimensions.
+  - Shown-frame counting uses acquire counts. Swapchain compression is off
+    unconditionally.
+  - `Mode()`/`SetMode()` are mutex-guarded (`SetMode` sets the init flag so
+    lazy config init cannot overwrite an earlier `SetMode`). LSFG history
+    resets on re-enable on the render thread. Image resize drains pending
+    jobs and calls `dkQueueWaitIdle` before recreating images.
+- FPS display: `gta4_fps_overlay` defaults to true and shows real guest swap
+  FPS (and shown FPS while LSFG is on). Live `perf_menu.ini` polling runs
+  every 500 ms. Removed the `RexSwitchPerfCount` no-op stub from
+  `gta4_renut_compat.cpp` so `switch_perf.cpp` runs and feeds SaltyNX's
+  `NxFpsSharedBlock` through `switch_saltynx::Latir`/`Actualizar` for Status
+  Monitor.
+- Kept unchanged: startup shader precompile and progress bar, cached shaders
+  (`deko3d_shaders.bin`, `.idx`, `pipeline_list.bin`), 30 FPS cap, and
+  population 1.0.
+- Internal scene resolution is still 1280x720. Built-in `deko3d_glsl.bin` has
+  zero shaders with the package-scale bit extraction, so `PackageScales()`
+  is false and `surfaces.cpp` keeps 1x scale. Lowering scene render scale to
+  480p would require regenerating the GLSL shader package and was not done
+  to protect `deko3d_shaders.bin` compatibility.
+
+Hardware verification status: **not run on console yet.** The console was
+offline and was never contacted or modified during this work. Real FPS on
+hardware, the on-screen counter, and Status Monitor FPS remain unverified
+until a console run.
