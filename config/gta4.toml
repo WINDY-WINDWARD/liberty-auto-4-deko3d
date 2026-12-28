@@ -23,6 +23,7 @@ banjo_deko3d_vs_outputs = true
 banjo_deko3d_depth_handover = false
 banjo_deko3d_barrier_merge = true
 banjo_deko3d_barrier_lean = true
+gta4_draw_distance_scale = 0.8
 
 # Gameplay defaults.
 gta4_audio_reverb = false

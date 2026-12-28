@@ -131,6 +131,15 @@ int ParsePerfInt(const std::string &v, bool allow_bool_words) {
   return int(n);
 }
 
+// Floating-point value of a perf_menu.ini value, or -1.0 when it is not a number.
+double ParsePerfDouble(const std::string &v) {
+  char *end = nullptr;
+  const double d = std::strtod(v.c_str(), &end);
+  if (end == v.c_str() || *end != '\0')
+    return -1.0;
+  return d;
+}
+
 // Reads sdmc:/switch/gta4nx/perf_menu.ini ([perf] section) every 500 ms on the
 // calling pump thread and applies the changed, validated keys. No thread is
 // created. A missing file is ignored silently.
@@ -145,6 +154,7 @@ void PollPerfMenu() {
     return;
   int fps_overlay = -1, lsfg_mode = -1, lsfg_quality = -1, lsfg_max_height = -1,
       gpu_profile = -1, tiled_cache = -1, data_only_inv = -1, vs_input_mask = -1;
+  double draw_distance = -1.0;
   char buf[256];
   bool in_perf = true;  // Flat key=value files without a section also count.
   while (std::fgets(buf, sizeof buf, f)) {
@@ -178,11 +188,14 @@ void PollPerfMenu() {
       data_only_inv = ParsePerfInt(value, true);
     else if (key == "vs_input_mask")
       vs_input_mask = ParsePerfInt(value, true);
+    else if (key == "draw_distance")
+      draw_distance = ParsePerfDouble(value);
   }
   std::fclose(f);
   static struct {
     int fps_overlay = -1, lsfg_mode = -1, lsfg_quality = -1, lsfg_max_height = -1,
         gpu_profile = -1, tiled_cache = -1, data_only_inv = -1, vs_input_mask = -1;
+    double draw_distance = -1.0;
   } last_applied;
   if ((fps_overlay == 0 || fps_overlay == 1) && fps_overlay != last_applied.fps_overlay) {
     rex::cvar::SetFlagByName("gta4_fps_overlay", fps_overlay ? "true" : "false");
@@ -221,6 +234,10 @@ void PollPerfMenu() {
     last_applied.vs_input_mask = vs_input_mask;
   }
 #endif
+  if (draw_distance >= 0.25 && draw_distance <= 2.0 && draw_distance != last_applied.draw_distance) {
+    rex::cvar::SetFlagByName("gta4_draw_distance_scale", std::to_string(draw_distance));
+    last_applied.draw_distance = draw_distance;
+  }
 }
 
 void UpdateFpsDialog(rex::ui::ImGuiDrawer *drawer) {

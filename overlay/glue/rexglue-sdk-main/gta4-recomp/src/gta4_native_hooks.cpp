@@ -5014,14 +5014,16 @@ extern "C" void sub_821DFFE8(PPCContext& ctx, uint8_t* base) {
   const double configured_scale =
       REXCVAR_GET(gta4_draw_distance_scale) *
       (REXCVAR_GET(gta4_dynamic_draw_distance) ? REXCVAR_GET(gta4_draw_distance_dynamic_factor) : 1.0);
-  if (!IsNativeMode()) {
+  const bool native = IsNativeMode();
+  // Renut also honours gta4_draw_distance_scale != 1.0 (default on Switch is 1.0 -> pure retail path).
+  if (!native && configured_scale == 1.0) {
     __imp__sub_821DFFE8(ctx, base);
     return;
   }
 
   const float effective_scale = gta4::draw_distance::ResolveEngineScale(configured_scale);
   StoreU32(base, kDistanceScaleInputGlobal, std::bit_cast<uint32_t>(effective_scale));
-  {
+  if (native) {
     // The 30 FPS guard changes the shadow range at run time; the quality
     // table is otherwise written only when the shadow map is sized.
     static double applied_guard = 1.0;
@@ -5035,7 +5037,7 @@ extern "C" void sub_821DFFE8(PPCContext& ctx, uint8_t* base) {
 
   static std::atomic<uint64_t> override_count{0};
   const uint64_t override = NextNativeHookDiagnosticCall(override_count);
-  if (ShouldLogNativeHookCall(override)) {
+  if (native && ShouldLogNativeHookCall(override)) {
     REXLOG_INFO("gta4-native-quality: draw distance #{} configured={} engine-input={} published={}",
                 override, configured_scale, effective_scale,
                 std::bit_cast<float>(LoadU32(base, kDistanceScaleOutputGlobal)));

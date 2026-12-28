@@ -399,6 +399,23 @@ uint64_t g_surface_write_clock = 0;
 HostSurface *ColorOverDepthLocked(HostSurface *depth) {
   if (!depth || !depth->depth)
     return nullptr;
+  // Exact memo: called on every draw with a depth target and on partial depth clears, and almost
+  // always finds nothing. The result cannot change until g_surface_epoch (target set, target
+  // texture or rebuild), g_surface_write_clock (every NoteSurfaceWrite increments it) or
+  // depth->restored_clock changes.
+  struct ColorOverMemo {
+    const HostSurface *depth = nullptr;
+    uint64_t epoch = 0;
+    uint64_t write_clock = 0;
+    uint64_t restored_clock = 0;
+    HostSurface *result = nullptr;
+  };
+  static ColorOverMemo memo[64];
+  ColorOverMemo &m = memo[(reinterpret_cast<uintptr_t>(depth) >> 4) & 63u];
+  if (m.depth == depth && m.epoch == g_surface_epoch &&
+      m.write_clock == g_surface_write_clock && m.restored_clock == depth->restored_clock)
+    return m.result;
+
   const uint64_t since = std::max(depth->write_clock, depth->restored_clock);
   // TargetKey: base 0-11, pitch 12-25, samples 26-27, depth 28, scale 29-31: the view without the depth bit.
   constexpr uint64_t kView = 0x0FFFFFFFull | (7ull << 29);
@@ -411,16 +428,21 @@ HostSurface *ColorOverDepthLocked(HostSurface *depth) {
       break;
     }
   }
-  if (!found)
-    return nullptr;
   HostSurface *best = nullptr;
-  for (const auto &[key, target] : g_targets) {
-    if (!target || target->depth || !target->texture || (key & kView) != (own & kView) ||
-        target->format != plume::RenderFormat::R8G8B8A8_UNORM || target->write_clock <= since)
-      continue;
-    if (!best || target->write_clock > best->write_clock)
-      best = target.get();
+  if (found) {
+    for (const auto &[key, target] : g_targets) {
+      if (!target || target->depth || !target->texture || (key & kView) != (own & kView) ||
+          target->format != plume::RenderFormat::R8G8B8A8_UNORM || target->write_clock <= since)
+        continue;
+      if (!best || target->write_clock > best->write_clock)
+        best = target.get();
+    }
   }
+  m.depth = depth;
+  m.epoch = g_surface_epoch;
+  m.write_clock = g_surface_write_clock;
+  m.restored_clock = depth->restored_clock;
+  m.result = best;
   return best;
 }
 

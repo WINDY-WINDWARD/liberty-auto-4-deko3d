@@ -820,7 +820,7 @@ struct IntervalHash {
   uint64_t serial = UINT64_MAX;
   uint64_t hash = 0;
 };
-IntervalHash g_interval_hashes[4096];
+IntervalHash g_interval_hashes[16384];
 
 // banjo-nx (2026-10-19, CPU proposal 1, banjo_renut_store_cards): the store cards (rex/system/xmemory.h,
 // tools/store_cards.py). Every guest store outside the stack zeroes the card of its page (the byte at its guest page
@@ -948,8 +948,10 @@ bool CardsProve(const u8 *data, size_t bytes, uint64_t proven, uint64_t hash) {
 }
 
 uint64_t ExactHash(const void *data, size_t size) {
-  const uintptr_t k = (reinterpret_cast<uintptr_t>(data) >> 4) ^ (uintptr_t(size) * 0x9E3779B1u);
-  IntervalHash &e = g_interval_hashes[(k ^ (k >> 12)) & 4095];
+  // Same exact key (data, size, g_flush_serial); Fibonacci 64-bit mix avoids low-bit stride/alignment collisions.
+  const uint64_t k = (uint64_t(reinterpret_cast<uintptr_t>(data)) >> 4) * 0x9E3779B97F4A7C15ull ^
+                     (uint64_t(size) * 0xD6E8FEB86659FD93ull);
+  IntervalHash &e = g_interval_hashes[uint32_t((k ^ (k >> 29)) >> 50) & 16383u];
   if (e.serial == g_flush_serial && e.data == data && e.size == size) {
     banjo::renut_gpu::CountExactMemoHit(size);
     return e.hash;
@@ -2705,7 +2707,39 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
   // sa2-nx (2026-10-20, sa2_renut_stream_mask): the used streams by their mask, in the same order (16 checks a draw
   // before, 1.3 % of the render thread in the second console run).
   static const bool stream_mask = REXCVAR_GET(sa2_renut_stream_mask);
-  for (u32 left = stream_mask ? layout.used_mask : (1u << kMaxVertexStreams) - 1u; left; left &= left - 1) {
+  const u32 used_mask = stream_mask ? layout.used_mask : (1u << kMaxVertexStreams) - 1u;
+  // Warm upcoming streams' guest hash ranges into L2 only (pldl2keep, locality 2: no L1 eviction) so ExactHash
+  // overlaps DRAM fetches across streams instead of reading each ~10 KB range serially from cold DRAM.
+  const bool exact_on = banjo::renut_gpu::ExactStreamsOn();
+  StreamSource pre_src[kMaxVertexStreams];
+  if (exact_on) {
+    size_t budget = 65536;
+    for (u32 m = used_mask; m && budget; m &= m - 1) {
+      const u32 s = u32(std::countr_zero(m));
+      const HostVertexStream &hs = layout.streams[s];
+      if (!hs.used || gpu_streams.bytes[s])
+        continue;
+      pre_src[s] = GetStreamSource(device, call, vs, shader_strides, s);
+      const StreamSource &src = pre_src[s];
+      if (!src.data || !src.stride || (s == 0 && call.up_vertices))
+        continue;
+      u32 count = g.vertex_range;
+      if (g.first_vertex < src.vertex_count)
+        count = std::min(count, src.vertex_count - g.first_vertex);
+      else
+        count = src.data ? 0 : count;
+      size_t nbytes = size_t(count) * src.stride;
+      if (nbytes > 8192)
+        nbytes = 8192;
+      if (nbytes > budget)
+        nbytes = budget;
+      const u8 *gptr = src.data + size_t(g.first_vertex) * src.stride;
+      for (size_t o = 0; o < nbytes; o += 64)
+        __builtin_prefetch(gptr + o, 0, 2);
+      budget -= nbytes;
+    }
+  }
+  for (u32 left = used_mask; left; left &= left - 1) {
     const u32 stream = u32(std::countr_zero(left));
     const HostVertexStream &hs = layout.streams[stream];
     if (!hs.used)
@@ -2729,7 +2763,7 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
       SetVertexBuffer(cmd, view, slot);
       continue;
     }
-    const StreamSource src = GetStreamSource(device, call, vs, shader_strides, stream);
+    const StreamSource src = exact_on ? pre_src[stream] : GetStreamSource(device, call, vs, shader_strides, stream);
     // A zero stride repeats one vertex for every index.
     const bool constant = src.stride == 0;
     const u32 first = constant ? 0 : g.first_vertex;
