@@ -1073,8 +1073,8 @@ PreHashPool &GetPreHashPool() {
   return *inst;
 }
 
-// Render thread only: starts 'serial's interval on its bank: queues the hot ring's ranges for the workers and indexes
-// only the slots actually queued. A range not queued stays out of the index and ExactHash hashes it synchronously.
+// Render thread only: starts 'serial's interval on its bank and queues the unique hot-ring ranges for the workers.
+// ExactHash hashes ranges missing from the batch synchronously.
 void BeginPreHashInterval(PreHashPool &pool, uint64_t serial) {
   PreHashBank &b = pool.banks[serial & 1u];
   pool.cur_bank = &b;
@@ -1083,14 +1083,21 @@ void BeginPreHashInterval(PreHashPool &pool, uint64_t serial) {
   b.cursor = 0;
   for (uint32_t i = 0; i < kPreIndexSize; ++i)
     b.index[i] = -1;
+
+  // Backpressure: if workers are more than half behind, hash on the render thread this interval.
+  {
+    std::lock_guard<std::mutex> lock(pool.mutex);
+    if (pool.qcount > kPreQueueSize / 2)
+      return;
+  }
+
   PreHashSlot *batch[kHotRingSize];
-  int32_t batch_slot_idx[kHotRingSize];
   uint32_t batch_n = 0;
   for (uint32_t r = 0; r < kHotRingSize; ++r) {
     const void *d = pool.hot_ring[r].data;
     const size_t n = pool.hot_ring[r].size;
     if (!d || !n || FindInBank(b, d, n) >= 0)
-      continue;
+      continue;  // each accepted range is indexed below, so duplicates in hot_ring are skipped here
     int32_t si = -1;
     for (uint32_t c = b.cursor; c < kPreBankSlots; ++c) {
       if (b.slots[c].state.load(std::memory_order_relaxed) != 1) {
@@ -1116,11 +1123,10 @@ void BeginPreHashInterval(PreHashPool &pool, uint64_t serial) {
     s.data = d;
     s.size = n;
     s.state.store(1, std::memory_order_release);
-    batch[batch_n] = &s;
-    batch_slot_idx[batch_n] = si;
-    ++batch_n;
+    InsertInBank(b, si);
+    batch[batch_n++] = &s;
   }
-  int pushed = 0;
+  // Queue has room for all of batch_n: qcount was at most half full and batch_n <= kHotRingSize.
   {
     std::lock_guard<std::mutex> lock(pool.mutex);
     for (uint32_t u = 0; u < batch_n; ++u) {
@@ -1128,14 +1134,11 @@ void BeginPreHashInterval(PreHashPool &pool, uint64_t serial) {
         pool.q[pool.qtail] = batch[u];
         pool.qtail = (pool.qtail + 1u) & (kPreQueueSize - 1u);
         ++pool.qcount;
-        batch_slot_idx[pushed++] = batch_slot_idx[u];
       } else {
-        batch[u]->state.store(0, std::memory_order_release);  // not queued: free and never indexed
+        batch[u]->state.store(0, std::memory_order_release);  // unreachable under the check above; never queued
       }
     }
   }
-  for (int u = 0; u < pushed; ++u)
-    InsertInBank(b, batch_slot_idx[u]);
   pool.cv.notify_all();
 }
 #endif  // __SWITCH__
@@ -1154,10 +1157,12 @@ uint64_t ExactHash(const void *data, size_t size) {
     return h;
   }
   PreHashPool &pool = GetPreHashPool();
-  pool.hot_ring[pool.hot_pos & (kHotRingSize - 1u)] = {data, size};
-  ++pool.hot_pos;
+  // Build the interval's batch from earlier intervals before adding this range, so a first lookup in the
+  // interval is never queued behind its own batch and never waits on it.
   if (pool.cur_serial != g_flush_serial || !pool.cur_bank)
     BeginPreHashInterval(pool, g_flush_serial);
+  pool.hot_ring[pool.hot_pos & (kHotRingSize - 1u)] = {data, size};
+  ++pool.hot_pos;
   PreHashBank &b = *pool.cur_bank;
   const int si = FindInBank(b, data, size);
   if (si >= 0) {
@@ -1165,7 +1170,8 @@ uint64_t ExactHash(const void *data, size_t size) {
     if (s.state.load(std::memory_order_acquire) == 1) {
       for (int i = 0; i < 512 && s.state.load(std::memory_order_acquire) == 1; ++i)
         __asm__ volatile("yield");
-      while (s.state.load(std::memory_order_acquire) == 1)
+      // Bound the extra wait (~1 ms): if the worker has not reached this slot yet, hash it here instead.
+      for (int t = 0; t < 20 && s.state.load(std::memory_order_acquire) == 1; ++t)
         std::this_thread::sleep_for(std::chrono::microseconds(50));
     }
     const uint64_t h =
