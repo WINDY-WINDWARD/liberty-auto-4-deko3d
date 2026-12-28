@@ -70,8 +70,8 @@ REXCVAR_DEFINE_UINT32(switch_core3_thread_entry, 0x821909D0u, "Kernel",
                       "Guest thread entry address to pin to CPU core 3 on Switch (0 = none)");
 REXCVAR_DEFINE_BOOL(switch_core3_strict, false, "Kernel",
                     "Lock the core-3 thread to core 3 only (can starve it behind system threads)");
-REXCVAR_DEFINE_UINT32(switch_core3_priority, 44u, "Kernel",
-                      "Horizon priority for the core-3 thread (28-59, other values keep it unchanged)");
+REXCVAR_DEFINE_UINT32(switch_core3_priority, 48u, "Kernel",
+                      "Horizon priority for the core-3 thread (28-59; default 48 stays below render 44 and main 45)");
 // Switch v19: the host audio threads (XMA Decoder, Audio Worker) ran at 0x2B, above the
 // renderer (44) and the title's render thread (44): with all four cores busy in the city
 // (sd_logs41-44: 355-377 % of 400 %) every audio wake-up preempted a render thread. Only 0x3B
@@ -166,9 +166,28 @@ bool SwitchApplyCoreLayout(RexSwitchHandle h, bool is_main, const char* name, bo
     }
     return moved;
   }
-  const bool moved = R_SUCCEEDED(svcSetThreadCoreMask(
-      handle, s32(g_others_pref.load(std::memory_order_relaxed)),
-      u64(g_others_mask.load(std::memory_order_relaxed))));
+  const uint32_t mask = g_others_mask.load(std::memory_order_relaxed);
+  int pref = int(g_others_pref.load(std::memory_order_relaxed));
+  // Spread preferred cores across the cores allowed in mask instead of piling every worker on one core.
+  if (mask) {
+    static std::atomic<uint32_t> pref_rr{0};
+    const uint32_t r = pref_rr.fetch_add(1, std::memory_order_relaxed);
+    uint32_t ncores = 0;
+    for (uint32_t bit = 0; bit < 4; ++bit)
+      if (mask & (1u << bit))
+        ++ncores;
+    uint32_t k = r % (ncores ? ncores : 1u);
+    for (uint32_t bit = 0; bit < 4; ++bit) {
+      if (mask & (1u << bit)) {
+        if (k == 0) {
+          pref = int(bit);
+          break;
+        }
+        --k;
+      }
+    }
+  }
+  const bool moved = R_SUCCEEDED(svcSetThreadCoreMask(handle, s32(pref), u64(mask)));
   // A host thread more urgent than 48 is set to Horizon priority 48: less urgent than render 44
   // and main 45. 0x3B (59) workers stay in the time-sliced band.
   s32 prio = 0;
