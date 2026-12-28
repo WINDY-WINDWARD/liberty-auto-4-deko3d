@@ -388,6 +388,7 @@ class FrameGen {
     hazard_images_.clear();
     if (!waves_.empty() && phase_ < waves_.size() && phase_ < bindings_.size()) {
       for (const lsfg_order::Step& step : waves_[phase_]) {
+        if (step.dispatch >= bindings_[phase_].size()) continue;
         if (step.wait) {
           dkCmdBufBarrier(cmd, DkBarrier_Primitives,
                           step.invalidate ? uint32_t(DkInvalidateFlags_Image) : 0u);
@@ -543,6 +544,8 @@ struct State {
 
 State g_state;
 std::atomic<int> g_runtime_mode{0};
+std::mutex g_mode_mutex;
+bool g_mode_cfg_init = false;
 
 void Blit(DkCmdBuf cmd, const DkImage& src, uint32_t sw, uint32_t sh,
           const DkImage& dst, uint32_t dw, uint32_t dh) {
@@ -676,17 +679,19 @@ void EnsurePresentThread(DkDevice dev) {
 }  // namespace
 
 int Mode() {
-  static const bool once = [] {
+  std::lock_guard<std::mutex> lock(g_mode_mutex);
+  if (!g_mode_cfg_init) {
+    g_mode_cfg_init = true;
     g_runtime_mode.store(std::clamp(REXCVAR_GET(deko3d_lsfg_boot_mode), 0, 3),
                          std::memory_order_relaxed);
-    return true;
-  }();
-  (void)once;
+  }
   return g_runtime_mode.load(std::memory_order_relaxed);
 }
 
 void SetMode(int mode) {
+  std::lock_guard<std::mutex> lock(g_mode_mutex);
   g_runtime_mode.store(std::clamp(mode, 0, 3), std::memory_order_relaxed);
+  g_mode_cfg_init = true;
 }
 
 uint32_t Planned(uint32_t swap_images) {
@@ -753,8 +758,17 @@ void SubmitFrame(plume::Deko3DSwapChain* swap, const DkImage& real) {
     gw = (ow * max_h / oh) & ~1u;
     gh = max_h;
   }
-  if (!st.disp_real[k] || st.disp_real[k]->w != ow || st.disp_real[k]->h != oh ||
-      st.disp_format != format || st.disp_gw != gw || st.disp_gh != gh) {
+  const bool need_disp_resize =
+      !st.disp_real[k] || st.disp_real[k]->w != ow || st.disp_real[k]->h != oh ||
+      st.disp_format != format || st.disp_gw != gw || st.disp_gh != gh;
+  if (need_disp_resize) {
+    // Wait until no present job or GPU command still reads the images to replace.
+    {
+      std::unique_lock<std::mutex> lock(st.mutex);
+      st.cv.wait(lock, [&] { return st.jobs.empty() && !st.busy[0] && !st.busy[1]; });
+    }
+    if (st.present_queue) dkQueueWaitIdle(st.present_queue);
+    if (queue) dkQueueWaitIdle(queue);
     for (uint32_t j = 0; j < 2; ++j) {
       st.disp_real[j] = std::make_unique<OwnImage>(dev, ow, oh, format);
       for (uint32_t g = 0; g < kMaxGens; ++g) {
