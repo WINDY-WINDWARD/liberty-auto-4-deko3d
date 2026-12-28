@@ -1207,11 +1207,19 @@ UploadRing &Video::UploadsLocked() {
 
 uint32_t Video::AllocateTextureSlotLocked() {
   auto &s = State();
-  for (uint32_t i = kFirstDynamicTextureSlot; i < kTextureDescriptorCount; ++i) {
-    if (!s.texture_slot_used[i]) {
-      s.texture_slot_used[i] = true;
-      ++s.texture_slots_in_use;
-      return i;
+  // Rotating start covers every slot in [kFirstDynamicTextureSlot, kTextureDescriptorCount) once without
+  // scanning all low slots on every texture bind.
+  const uint32_t start = s.texture_slot_hint;
+  for (uint32_t pass = 0; pass < 2; ++pass) {
+    const uint32_t begin = pass == 0 ? start : kFirstDynamicTextureSlot;
+    const uint32_t end = pass == 0 ? kTextureDescriptorCount : start;
+    for (uint32_t i = begin; i < end; ++i) {
+      if (!s.texture_slot_used[i]) {
+        s.texture_slot_used[i] = true;
+        ++s.texture_slots_in_use;
+        s.texture_slot_hint = i + 1 < kTextureDescriptorCount ? i + 1 : kFirstDynamicTextureSlot;
+        return i;
+      }
     }
   }
   RGPU_ERROR("Bindless texture table full ({} slots)", kTextureDescriptorCount);

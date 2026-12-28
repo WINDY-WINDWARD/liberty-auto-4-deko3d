@@ -16,7 +16,9 @@ gta4_scenario_ped_density_scale = 1.0
 
 # Keep exact stream validation and the proven deko3d tuning.
 banjo_renut_exact_streams = true
-banjo_deko3d_tiled_cache = true
+banjo_deko3d_tiled_cache = false
+banjo_deko3d_memory_budget_mb = 1152
+banjo_renut_textures_reserve_mb = 128
 banjo_deko3d_zcull = true
 banjo_deko3d_depth_compression = true
 banjo_deko3d_vs_outputs = true

@@ -26,7 +26,7 @@
 namespace renut::gpu {
 
 constexpr uint32_t kFramesInFlight = 2;
-constexpr uint32_t kTextureDescriptorCount = 8192;
+constexpr uint32_t kTextureDescriptorCount = 16384;
 constexpr uint32_t kSamplerDescriptorCount = 256;
 constexpr uint32_t kInvalidDescriptor = UINT32_MAX;
 
@@ -149,6 +149,7 @@ struct VideoState {
   std::unique_ptr<plume::RenderDescriptorSet> sampler_set;
   std::vector<bool> texture_slot_used;
   uint32_t texture_slots_in_use = 0;  // dynamic slots taken (TextureSlotsInUseLocked)
+  uint32_t texture_slot_hint = kFirstDynamicTextureSlot;  // rotating start for O(1) amortized slot search
   std::vector<bool> sampler_slot_used;
   std::unique_ptr<plume::RenderTexture> null_texture;
   std::unique_ptr<plume::RenderTextureView> null_texture_view;

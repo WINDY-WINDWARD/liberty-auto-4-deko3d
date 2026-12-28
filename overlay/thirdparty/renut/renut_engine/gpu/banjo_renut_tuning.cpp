@@ -155,7 +155,7 @@ REXCVAR_DEFINE_BOOL(banjo_deko3d_tracked_read_wait, true, "Banjo/Enhancements",
 REXCVAR_DEFINE_BOOL(banjo_deko3d_lean_barrier_skip, true, "Banjo/Enhancements",
                     "deko3d renderer: a write-layout-only fragment barrier is not recorded when no draw, dispatch or "
                     "copy came since the last fragment wait");
-REXCVAR_DEFINE_BOOL(banjo_deko3d_tiled_cache, true, "Banjo/Enhancements",
+REXCVAR_DEFINE_BOOL(banjo_deko3d_tiled_cache, false, "Banjo/Enhancements",
                     "deko3d renderer: Maxwell tiled caching (binning), on from the start of each command list");
 REXCVAR_DEFINE_BOOL(banjo_deko3d_precise_depth_resolve, false, "Banjo/Enhancements",
                     "deko3d renderer: a written compressed depth target is decompressed only when a draw may have "
