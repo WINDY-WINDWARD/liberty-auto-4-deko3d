@@ -25,6 +25,9 @@
 #include "renut_engine/gpu/overlay/overlay_drawer.h"
 #include "renut_engine/gpu/overlay/overlay_ui.h"
 #include "renut_engine/gpu/backend/video.h"
+#if defined(PLUME_DEKO3D)
+#include <plume_deko3d.h>
+#endif
 
 // Guest frames the game has presented (gta4_renut_compat.cpp, incremented on
 // every guest D3DDevice_Swap).
@@ -141,7 +144,7 @@ void PollPerfMenu() {
   if (!f)
     return;
   int fps_overlay = -1, lsfg_mode = -1, lsfg_quality = -1, lsfg_max_height = -1,
-      gpu_profile = -1;
+      gpu_profile = -1, tiled_cache = -1, data_only_inv = -1, vs_input_mask = -1;
   char buf[256];
   bool in_perf = true;  // Flat key=value files without a section also count.
   while (std::fgets(buf, sizeof buf, f)) {
@@ -169,11 +172,17 @@ void PollPerfMenu() {
       lsfg_max_height = ParsePerfInt(value, false);
     else if (key == "gpu_profile")
       gpu_profile = ParsePerfInt(value, false);
+    else if (key == "tiled_cache")
+      tiled_cache = ParsePerfInt(value, true);
+    else if (key == "data_only_inv")
+      data_only_inv = ParsePerfInt(value, true);
+    else if (key == "vs_input_mask")
+      vs_input_mask = ParsePerfInt(value, true);
   }
   std::fclose(f);
   static struct {
     int fps_overlay = -1, lsfg_mode = -1, lsfg_quality = -1, lsfg_max_height = -1,
-        gpu_profile = -1;
+        gpu_profile = -1, tiled_cache = -1, data_only_inv = -1, vs_input_mask = -1;
   } last_applied;
   if ((fps_overlay == 0 || fps_overlay == 1) && fps_overlay != last_applied.fps_overlay) {
     rex::cvar::SetFlagByName("gta4_fps_overlay", fps_overlay ? "true" : "false");
@@ -198,6 +207,20 @@ void PollPerfMenu() {
     rex::cvar::SetFlagByName("renut_gpu_profile", std::to_string(gpu_profile));
     last_applied.gpu_profile = gpu_profile;
   }
+#if defined(PLUME_DEKO3D)
+  if ((tiled_cache == 0 || tiled_cache == 1) && tiled_cache != last_applied.tiled_cache) {
+    plume::g_deko3dOptions.tiledCache = tiled_cache != 0;
+    last_applied.tiled_cache = tiled_cache;
+  }
+  if ((data_only_inv == 0 || data_only_inv == 1) && data_only_inv != last_applied.data_only_inv) {
+    plume::g_deko3dOptions.dataOnlyInvalidate = data_only_inv != 0;
+    last_applied.data_only_inv = data_only_inv;
+  }
+  if ((vs_input_mask == 0 || vs_input_mask == 1) && vs_input_mask != last_applied.vs_input_mask) {
+    plume::g_deko3dOptions.vsInputMask = vs_input_mask != 0;
+    last_applied.vs_input_mask = vs_input_mask;
+  }
+#endif
 }
 
 void UpdateFpsDialog(rex::ui::ImGuiDrawer *drawer) {

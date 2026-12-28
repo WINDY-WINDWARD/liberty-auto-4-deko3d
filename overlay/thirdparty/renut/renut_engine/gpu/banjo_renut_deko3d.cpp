@@ -352,6 +352,12 @@ void InstallShaderCache() {
   options.tiledCache = ::banjo::renut_gpu::Deko3DTiledCacheOn();
   options.preciseDepthResolve = ::banjo::renut_gpu::Deko3DPreciseDepthResolveOn();
   options.lazyDepthResolve = ::banjo::renut_gpu::Deko3DLazyDepthResolveOn();
+  // plume GPU cache/barrier options read live from plume::g_deko3dOptions (also live-toggleable via perf_menu.ini).
+  options.dataOnlyInvalidate = true;  // buffer barriers drop data/constant caches, not shader instruction cache
+  options.decompressMerge = true;     // merge decompression barrier into pending merged barrier
+  options.vsInputMask = true;         // bind VS-unread attributes as constants instead of fetching them
+  options.blendWordsNeeded = true;    // write IndependentBlend alpha dst only when it differs
+  options.srgbRegisterKept = true;    // write framebuffer sRGB register only when it changes
   // The uam thread on the background compile core, below the game's threads (2026-10-18).
   options.compileCore = Deko3DCompileCore();
   options.compilePriority = Deko3DCompilePriority();

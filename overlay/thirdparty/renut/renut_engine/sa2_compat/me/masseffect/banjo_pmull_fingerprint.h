@@ -137,7 +137,7 @@ inline uint64_t Fingerprint(const uint8_t* data, size_t bytes, uint64_t seed) {
       // Package 27c: the data is cold (guest vertex and index buffers, tens of MB a frame) and the A57's own
       // prefetcher does not keep up: this loop ran at about 1.5 bytes a cycle against the 8 its PMULLs allow.
       // A prefetch a few lines ahead; it changes no result.
-      __builtin_prefetch(p + 512, 0, 0);
+      __builtin_prefetch(p + 1024, 0, 3);  // pldl1keep: retain in L1 (locality 0 gave pldl1strm)
       a0 = veorq_u64(Fold(a0, k4), Load(p));
       a1 = veorq_u64(Fold(a1, k4), Load(p + 16));
       a2 = veorq_u64(Fold(a2, k4), Load(p + 32));
