@@ -15,7 +15,6 @@
 #include <cstring>
 #include <limits>
 #include <map>
-#include <memory>
 #include <mutex>
 #include <new>
 #include <string>
@@ -948,169 +947,6 @@ bool CardsProve(const u8 *data, size_t bytes, uint64_t proven, uint64_t hash) {
   return clean;
 }
 
-#if defined(__SWITCH__)
-// banjo-nx (2026-12-28): worker-assisted exact stream hashing. The exact rule is unchanged: ExactHash returns the
-// ContentHash64 of the guest bytes for the current g_flush_serial interval, and callers bind a cached copy only when
-// that hash equals the copy's hash (same per-interval check, same drop on mismatch, same fresh conversion on mismatch).
-// Difference: up to kHotCap recently used ranges are hashed ahead in one batch by two background workers at the start
-// of each interval. Lookup NEVER waits on a worker and NEVER returns an unproven result: it uses a worker hash only
-// when that job completed for this exact (data, size, serial), and otherwise hashes inline right here on the render
-// thread (so a worker miss costs an inline hash, never a fresh vertex fill).
-// Threading: HotEntry and g_hot metadata are read and written only on the render thread. Workers only touch
-// ExactHashJob objects through their own shared_ptr references and read only immutable data/size/serial and state.
-extern "C" bool RexSwitchSetCurrentThreadPriorityOk(int priority);
-extern "C" bool RexSwitchSetCurrentThreadCore(int core);
-
-struct ExactHashJob {
-  const void *data = nullptr;
-  size_t size = 0;
-  uint64_t serial = 0;
-  uint64_t hash = 0;
-  std::atomic<int> state{0};  // 0 = queued/running, 1 = hash written (release store after hash)
-};
-
-struct ExactJobPool {
-  std::mutex mutex;
-  std::condition_variable cv;
-  std::vector<std::shared_ptr<ExactHashJob>> queue;
-  size_t head = 0;
-  std::atomic<size_t> outstanding{0};  // queued jobs not yet moved into a worker batch
-  std::atomic<int> worker_counter{0};
-  int sleepers = 0;  // workers inside cv.wait, guarded by mutex
-
-  void WorkerLoop() {
-    const int wid = worker_counter.fetch_add(1, std::memory_order_relaxed);
-    // 46: above guest worker threads (48, 59) so batches finish quickly; below main (45) and render (44).
-    (void)RexSwitchSetCurrentThreadPriorityOk(0x2E);
-    (void)RexSwitchSetCurrentThreadCore(wid == 0 ? 2 : 3);  // preferred core only: full process mask kept
-    std::vector<std::shared_ptr<ExactHashJob>> batch;
-    for (;;) {
-      {
-        std::unique_lock<std::mutex> lock(mutex);
-        if (head >= queue.size()) {
-          ++sleepers;
-          cv.wait(lock, [this] { return head < queue.size(); });
-          --sleepers;
-        }
-        const size_t avail = queue.size() - head;
-        const size_t n = avail < 64u ? avail : 64u;
-        for (size_t i = 0; i < n; ++i)
-          batch.push_back(std::move(queue[head + i]));
-        head += n;
-        outstanding.fetch_sub(n, std::memory_order_relaxed);
-        if (head == queue.size()) {
-          queue.clear();
-          head = 0;
-        }
-      }
-      for (const auto &job : batch) {
-        // Replaced in g_hot by a newer batch and no longer referenced by the render thread: skip it.
-        if (job.use_count() <= 1)
-          continue;
-        job->hash = banjo::renut_gpu::ContentHash64(job->data, job->size);
-        job->state.store(1, std::memory_order_release);
-      }
-      batch.clear();
-    }
-  }
-
-  void SubmitBatch(const std::vector<std::shared_ptr<ExactHashJob>> &jobs) {
-    bool notify = false;
-    {
-      std::lock_guard<std::mutex> lock(mutex);
-      for (const auto &job : jobs)
-        queue.push_back(job);
-      outstanding.fetch_add(jobs.size(), std::memory_order_relaxed);
-      notify = sleepers > 0;
-    }
-    if (notify)
-      cv.notify_all();
-  }
-};
-
-ExactJobPool *g_exact_job_pool = nullptr;
-
-void ExactJobWorkerEntry() {
-  ExactJobPool *pool = g_exact_job_pool;
-  pool->WorkerLoop();
-}
-
-// Render thread only: starts the two workers once. Workers never call this.
-ExactJobPool &GetExactJobPool() {
-  static ExactJobPool *const inst = new ExactJobPool();
-  static std::once_flag once;
-  std::call_once(once, [] {
-    g_exact_job_pool = inst;
-    for (int i = 0; i < 2; ++i)
-      banjo::renut_gpu::StartLongLivedThread(&ExactJobWorkerEntry, 256 * 1024);
-  });
-  return *inst;
-}
-
-constexpr size_t kHotCap = 256;
-struct HotEntry {
-  const void *data = nullptr;
-  size_t size = 0;
-  std::shared_ptr<ExactHashJob> job;
-};
-HotEntry g_hot[kHotCap];
-uint64_t g_prehash_serial = UINT64_MAX;
-
-size_t HotIndex(const void *data, size_t size) {
-  const uintptr_t k = (reinterpret_cast<uintptr_t>(data) >> 4) ^ (uintptr_t(size) * 0x9E3779B1u);
-  return (k ^ (k >> 11)) & (kHotCap - 1u);
-}
-
-void PrehashHotInterval(uint64_t serial) {
-  // Backpressure: if workers still hold more than one full batch of queued work, hash inline this interval.
-  if (GetExactJobPool().outstanding.load(std::memory_order_relaxed) > kHotCap)
-    return;
-  std::vector<std::shared_ptr<ExactHashJob>> batch;
-  batch.reserve(kHotCap);
-  for (size_t i = 0; i < kHotCap; ++i) {
-    HotEntry &h = g_hot[i];
-    if (!h.data || h.size == 0)
-      continue;
-    auto job = std::make_shared<ExactHashJob>();
-    job->data = h.data;
-    job->size = h.size;
-    job->serial = serial;
-    h.job = job;  // releases the old job ref; a running worker keeps its own shared_ptr copy
-    batch.push_back(job);
-  }
-  if (!batch.empty())
-    GetExactJobPool().SubmitBatch(batch);
-}
-
-uint64_t ExactHash(const void *data, size_t size) {
-  const uint64_t serial = g_flush_serial;
-  const uintptr_t k = (reinterpret_cast<uintptr_t>(data) >> 4) ^ (uintptr_t(size) * 0x9E3779B1u);
-  IntervalHash &e = g_interval_hashes[(k ^ (k >> 12)) & 4095];
-  if (e.serial == serial && e.data == data && e.size == size) {
-    banjo::renut_gpu::CountExactMemoHit(size);
-    return e.hash;
-  }
-  if (serial != g_prehash_serial) {
-    g_prehash_serial = serial;
-    PrehashHotInterval(serial);
-  }
-  HotEntry &h = g_hot[HotIndex(data, size)];
-  if (h.data == data && h.size == size && h.job && h.job->serial == serial &&
-      h.job->state.load(std::memory_order_acquire) == 1) {
-    const uint64_t wh = h.job->hash;
-    e = {data, size, serial, wh};
-    return wh;
-  }
-  const uint64_t hash = banjo::renut_gpu::ContentHash64(data, size);
-  e = {data, size, serial, hash};
-  if (h.data != data || h.size != size) {
-    h.data = data;
-    h.size = size;
-    h.job.reset();
-  }
-  return hash;
-}
-#else
 uint64_t ExactHash(const void *data, size_t size) {
   const uintptr_t k = (reinterpret_cast<uintptr_t>(data) >> 4) ^ (uintptr_t(size) * 0x9E3779B1u);
   IntervalHash &e = g_interval_hashes[(k ^ (k >> 12)) & 4095];
@@ -1121,7 +957,6 @@ uint64_t ExactHash(const void *data, size_t size) {
   e = {data, size, g_flush_serial, banjo::renut_gpu::ContentHash64(data, size)};
   return e.hash;
 }
-#endif  // __SWITCH__
 
 uint64_t HashGuestStream(const StreamKey &key) {
   // banjo-nx: banjo_renut_pmull_hash (the PMULL CRC-64 on ARM).
