@@ -365,4 +365,39 @@ Built `gta4nx.nro`:
 - `verify_repo.py` and `git diff main...HEAD --check` passed. Link libraries
   unchanged (`libdeko3d.a`, `libplume.a`, no `libvulkan.a` or `libnvk.a`).
 
-Hardware result for this second NRO is not yet recorded.
+Hardware result for this second NRO (measured 2026-12-28): LSFG initialized at
+`960x540 performance` (`flow 1/4`) with no rejection, confirming the `500`
+minimum floor fix. Indoor real FPS reached `20.3-21.1` (`rt` busy about
+27 ms/frame, `GPU` about 45 ms/frame). Outdoor real FPS stayed low at `9.9-13.6`
+because exact worker results for serial S were discarded at the next kick
+before most streams were drawn again (~6-8 kicks per frame). Outdoor `fills`
+stayed at 22-40 ms/frame and `rt` busy at 65-98 ms/frame. Hash workers at
+priority 46 used about 8-9% CPU each, hashing bytes whose results were dropped
+unread.
+
+### Third build for console (`d1f020f`)
+
+- `draw.cpp` restored byte-for-byte to baseline `main` exact stream check
+  (`ExactHash` inline per interval on first use, cached copy bound only after
+  matching hash, `fills` expected back near 0.02 ms/frame). This removes the
+  fresh-conversion regression without changing exact-validation timing.
+- Worker-assisted exact hashing (`ddc1c3c`) was built and reviewed but not
+  kept for hardware: interval-start prehash widens the read window before draw
+  use compared with baseline's hash-at-first-use.
+- LSFG stays on at boot by user request (`deko3d_lsfg_boot_mode = 1`, mode 1 x2,
+  Performance network, `deko3d_lsfg_max_height = 540` -> 960x540 upscaled to
+  1280x720 with `Blit`). Clocks, core layout, priority mapping, `gpu_cuts` and
+  FPS overlay from earlier slices are unchanged.
+- Diagnostics enabled on SD for this measurement run: `gpu_profile = 10` in
+  `perf_menu.ini` (per-target GPU ms breakdown every 10 s in `gta4.log`) and
+  `logs/rex/perfil_pilas.flag` (1 kHz round-robin CPU stack sampling into
+  `rex_perfil.log`).
+
+Built `gta4nx.nro`:
+
+- Size: `48,417,601` bytes
+- SHA-256: `674c25264de7711a5ef4a7a22e3bb520c5144db3d6e4dc08c90b33eea1530d00`
+- `verify_repo.py` and `git diff --check` passed. `draw.cpp` diff vs `main` is
+  empty.
+
+Hardware result for this third NRO is not yet recorded.
