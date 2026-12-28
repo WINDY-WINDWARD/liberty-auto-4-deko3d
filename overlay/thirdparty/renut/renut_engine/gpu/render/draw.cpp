@@ -2713,13 +2713,18 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
   const bool exact_on = banjo::renut_gpu::ExactStreamsOn();
   StreamSource pre_src[kMaxVertexStreams];
   if (exact_on) {
+    // First compute pre_src for EVERY used non-exported stream (independent of the prefetch budget).
+    for (u32 m = used_mask; m; m &= m - 1) {
+      const u32 s = u32(std::countr_zero(m));
+      if (!layout.streams[s].used || gpu_streams.bytes[s])
+        continue;
+      pre_src[s] = GetStreamSource(device, call, vs, shader_strides, s);
+    }
     size_t budget = 65536;
     for (u32 m = used_mask; m && budget; m &= m - 1) {
       const u32 s = u32(std::countr_zero(m));
-      const HostVertexStream &hs = layout.streams[s];
-      if (!hs.used || gpu_streams.bytes[s])
+      if (!layout.streams[s].used || gpu_streams.bytes[s])
         continue;
-      pre_src[s] = GetStreamSource(device, call, vs, shader_strides, s);
       const StreamSource &src = pre_src[s];
       if (!src.data || !src.stride || (s == 0 && call.up_vertices))
         continue;

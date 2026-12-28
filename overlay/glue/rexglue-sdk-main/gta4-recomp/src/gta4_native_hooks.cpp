@@ -5015,8 +5015,12 @@ extern "C" void sub_821DFFE8(PPCContext& ctx, uint8_t* base) {
       REXCVAR_GET(gta4_draw_distance_scale) *
       (REXCVAR_GET(gta4_dynamic_draw_distance) ? REXCVAR_GET(gta4_draw_distance_dynamic_factor) : 1.0);
   const bool native = IsNativeMode();
-  // Renut also honours gta4_draw_distance_scale != 1.0 (default on Switch is 1.0 -> pure retail path).
-  if (!native && configured_scale == 1.0) {
+  if (!native) {
+    // Renut honours gta4_draw_distance_scale through the engine input. Restores stock 1.0f input
+    // once if a previous non-1.0 scale was written, then runs the pure retail path.
+    const float renut_scale = gta4::draw_distance::ResolveEngineScale(configured_scale);
+    if (configured_scale != 1.0 || LoadF32(base, kDistanceScaleInputGlobal) != 1.0f)
+      StoreU32(base, kDistanceScaleInputGlobal, std::bit_cast<uint32_t>(renut_scale));
     __imp__sub_821DFFE8(ctx, base);
     return;
   }

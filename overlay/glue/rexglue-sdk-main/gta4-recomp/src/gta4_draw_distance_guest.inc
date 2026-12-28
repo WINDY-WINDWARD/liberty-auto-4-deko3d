@@ -231,7 +231,7 @@ loc_821D63B4:
 	ctx.r11.u64 = REX_LOAD_U32(ctx.r11.u32 + 12);
 	// mtctr r11
 	ctx.ctr.u64 = ctx.r11.u64;
-	// bctrl 
+	// bctrl
 	ctx.lr = 0x821D63E8;
 	REX_CALL_INDIRECT_FUNC(ctx.ctr.u32);
 	// clrlwi r11,r3,24
@@ -444,7 +444,7 @@ loc_821D6530:
 	ctx.r11.u64 = REX_LOAD_U32(ctx.r11.u32 + 84);
 	// mtctr r11
 	ctx.ctr.u64 = ctx.r11.u64;
-	// bctrl 
+	// bctrl
 	ctx.lr = 0x821D6548;
 	REX_CALL_INDIRECT_FUNC(ctx.ctr.u32);
 	// fadds f0,f1,f23
@@ -908,7 +908,7 @@ loc_821D6820:
 	ctx.r11.u64 = REX_LOAD_U32(ctx.r11.u32 + 84);
 	// mtctr r11
 	ctx.ctr.u64 = ctx.r11.u64;
-	// bctrl 
+	// bctrl
 	ctx.lr = 0x821D688C;
 	REX_CALL_INDIRECT_FUNC(ctx.ctr.u32);
 	// lfs f0,4(r27)
@@ -929,7 +929,7 @@ loc_821D6898:
 	ctx.r11.u64 = REX_LOAD_U32(ctx.r11.u32 + 36);
 	// mtctr r11
 	ctx.ctr.u64 = ctx.r11.u64;
-	// bctrl 
+	// bctrl
 	ctx.lr = 0x821D68AC;
 	REX_CALL_INDIRECT_FUNC(ctx.ctr.u32);
 	// clrlwi r11,r3,24
@@ -953,7 +953,7 @@ loc_821D6898:
 	ctx.r11.u64 = REX_LOAD_U32(ctx.r11.u32 + 84);
 	// mtctr r11
 	ctx.ctr.u64 = ctx.r11.u64;
-	// bctrl 
+	// bctrl
 	ctx.lr = 0x821D68D8;
 	REX_CALL_INDIRECT_FUNC(ctx.ctr.u32);
 	// lfs f0,4(r27)
@@ -1143,7 +1143,7 @@ loc_821D8D70:
 	ctx.r11.u64 = REX_LOAD_U32(ctx.r11.u32 + 12);
 	// mtctr r11
 	ctx.ctr.u64 = ctx.r11.u64;
-	// bctrl 
+	// bctrl
 	ctx.lr = 0x821D8D9C;
 	REX_CALL_INDIRECT_FUNC(ctx.ctr.u32);
 	// clrlwi r11,r3,24
