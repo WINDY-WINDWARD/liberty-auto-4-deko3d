@@ -370,7 +370,10 @@ int RexSwitchPinCurrentThreadToProcessCore(int core, int strict, int priority) {
   // there for seconds by system threads while holding a guest kernel lock,
   // which froze the whole game. By default it only prefers the core and may
   // still migrate to the others in the process mask.
-  const u64 mask = strict ? only : process_mask;
+  // Non-strict core-3 audio pins stay on cores 2-3 (0xC) so priority-48 audio never preempts
+  // guest workers on core 0 (main thread) or core 1 (render thread), while core 2 prevents starvation.
+  const u64 non_strict_mask = core == 3 ? ((u64(0xC) & process_mask) | only) : process_mask;
+  const u64 mask = strict ? only : non_strict_mask;
   Thread* self = threadGetSelf();
   const Handle h = (self != nullptr) ? self->handle : CUR_THREAD_HANDLE;
   int pinned = 0;

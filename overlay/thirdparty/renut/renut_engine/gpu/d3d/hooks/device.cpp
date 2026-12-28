@@ -902,11 +902,11 @@ void D3DDevice_Swap_hook(u32 device_va, u32 front_buffer, u32 /*parameters*/) {
     core_layout_done = true;
 #if REX_PLATFORM_SWITCH
     if (REXCVAR_GET(sa2_renut_core_layout)) {
-      // Mask 0xD (cores 0, 2, 3): lets guest workers use core 0's idle headroom and keeps them off
-      // render thread's core 1. Preferred cores are spread round-robin over 0, 2, 3 in xthread.cpp.
-      const uint32_t moved = RexSetGuestThreadCoreLayout(0, 0xD, 2);
-      RGPU_INFO("[renut] sa2_renut_core_layout: guest main on core 0, other guest threads on cores 0,2,3 "
-                  "(off render core 1, {} threads set)", moved);
+      // Mask 0xF (all cores): low-priority guest workers (0x3B) can fill core 1's idle gaps while render (0x2C)
+      // and main (0x2D) preempt them instantly. Preferred cores spread round-robin over 0, 1, 2, 3.
+      const uint32_t moved = RexSetGuestThreadCoreLayout(0, 0xF, 2);
+      RGPU_INFO("[renut] sa2_renut_core_layout: guest main on core 0, other guest threads on all cores "
+                  "(fill idle gaps, {} threads set)", moved);
     }
 #endif
   }

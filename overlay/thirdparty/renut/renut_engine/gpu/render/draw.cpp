@@ -2285,26 +2285,28 @@ bool CachedIndexDraw(const IndexKey &key, const DrawCall &call, Geometry &g) {
   CachedIndices &c = entry->second;
   c.last_used = g_stream_cache_frame;
   if (banjo::renut_gpu::ExactStreamsOn()) {
-    banjo::renut_gpu::PhaseScope exact_phase(banjo::renut_gpu::RenderPhase::ExactStreams);
-    // banjo-nx (2026-10-17): banjo_renut_exact_streams, as for streams. A changed range is dropped and the draw reads
-    // it itself (TrackIndices hashes it again).
-    if (c.proven_flush != g_flush_serial &&
-        CardsProve(key.src, size_t(key.count) * (key.is32 ? 4 : 2), c.proven_flush, c.hash)) {
-      c.proven_flush = g_flush_serial;  // banjo-nx: banjo_renut_store_cards
-    } else if (c.proven_flush != g_flush_serial) {
-      const bool same = ExactHash(key.src, size_t(key.count) * (key.is32 ? 4 : 2)) == c.hash;
-      g_card_diag[7] += same && c.proven_flush != UINT64_MAX && banjo::renut_gpu::StoreCardsVerifyOn();
-      banjo::renut_gpu::CountExactCheck(uint64_t(key.count) * (key.is32 ? 4 : 2), !same,
-                                        c.exact_frame == g_stream_cache_frame);
-      c.exact_frame = g_stream_cache_frame;
-      if (!same) {
-        DropCachedIndices(c);
-        c.stable = 0;
-        c.checked_frame = UINT64_MAX;
-        c.dynamic = ++c.drops >= kMaxCacheDrops;
-        return false;
+    // Skip the timer scope entirely when this interval is already proven (most streams per frame).
+    if (c.proven_flush != g_flush_serial) {
+      banjo::renut_gpu::PhaseScope exact_phase(banjo::renut_gpu::RenderPhase::ExactStreams);
+      // banjo-nx (2026-10-17): banjo_renut_exact_streams, as for streams. A changed range is dropped and the draw reads
+      // it itself (TrackIndices hashes it again).
+      if (CardsProve(key.src, size_t(key.count) * (key.is32 ? 4 : 2), c.proven_flush, c.hash)) {
+        c.proven_flush = g_flush_serial;  // banjo-nx: banjo_renut_store_cards
+      } else {
+        const bool same = ExactHash(key.src, size_t(key.count) * (key.is32 ? 4 : 2)) == c.hash;
+        g_card_diag[7] += same && c.proven_flush != UINT64_MAX && banjo::renut_gpu::StoreCardsVerifyOn();
+        banjo::renut_gpu::CountExactCheck(uint64_t(key.count) * (key.is32 ? 4 : 2), !same,
+                                          c.exact_frame == g_stream_cache_frame);
+        c.exact_frame = g_stream_cache_frame;
+        if (!same) {
+          DropCachedIndices(c);
+          c.stable = 0;
+          c.checked_frame = UINT64_MAX;
+          c.dynamic = ++c.drops >= kMaxCacheDrops;
+          return false;
+        }
+        c.proven_flush = g_flush_serial;
       }
-      c.proven_flush = g_flush_serial;
     }
   } else if (CacheCheckDue(c.checked_frame)) {
     c.checked_frame = g_stream_cache_frame;
@@ -2791,25 +2793,27 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
       cached = &g_stream_memo.Get(g_stream_cache, key, true)->second;
       cached->last_used = g_stream_cache_frame;
       if (cached->copy && banjo::renut_gpu::ExactStreamsOn()) {
-        banjo::renut_gpu::PhaseScope exact_phase(banjo::renut_gpu::RenderPhase::ExactStreams);
-        // banjo-nx (2026-10-17): banjo_renut_exact_streams. The copy's guest bytes hashed whole on its first use
-        // after each kick; changed, it is dropped and the stream converted below, as an uncached one.
-        if (cached->proven_flush != g_flush_serial &&
-            CardsProve(key.guest, size_t(key.count) * key.stride, cached->proven_flush, cached->hash)) {
-          cached->proven_flush = g_flush_serial;  // banjo-nx: banjo_renut_store_cards
-        } else if (cached->proven_flush != g_flush_serial) {
-          const bool same = ExactHash(key.guest, size_t(key.count) * key.stride) == cached->hash;
-          g_card_diag[7] += same && cached->proven_flush != UINT64_MAX && banjo::renut_gpu::StoreCardsVerifyOn();
-          banjo::renut_gpu::CountExactCheck(uint64_t(key.count) * key.stride, !same,
-                                            cached->exact_frame == g_stream_cache_frame);
-          cached->exact_frame = g_stream_cache_frame;
-          if (same) {
-            cached->proven_flush = g_flush_serial;
+        // Skip the timer scope entirely when this interval is already proven (most streams per frame).
+        if (cached->proven_flush != g_flush_serial) {
+          banjo::renut_gpu::PhaseScope exact_phase(banjo::renut_gpu::RenderPhase::ExactStreams);
+          // banjo-nx (2026-10-17): banjo_renut_exact_streams. The copy's guest bytes hashed whole on its first use
+          // after each kick; changed, it is dropped and the stream converted below, as an uncached one.
+          if (CardsProve(key.guest, size_t(key.count) * key.stride, cached->proven_flush, cached->hash)) {
+            cached->proven_flush = g_flush_serial;  // banjo-nx: banjo_renut_store_cards
           } else {
-            DropCachedCopy(*cached);
-            cached->stable = 0;
-            cached->checked_frame = UINT64_MAX;
-            cached->dynamic = ++cached->drops >= kMaxCacheDrops;
+            const bool same = ExactHash(key.guest, size_t(key.count) * key.stride) == cached->hash;
+            g_card_diag[7] += same && cached->proven_flush != UINT64_MAX && banjo::renut_gpu::StoreCardsVerifyOn();
+            banjo::renut_gpu::CountExactCheck(uint64_t(key.count) * key.stride, !same,
+                                              cached->exact_frame == g_stream_cache_frame);
+            cached->exact_frame = g_stream_cache_frame;
+            if (same) {
+              cached->proven_flush = g_flush_serial;
+            } else {
+              DropCachedCopy(*cached);
+              cached->stable = 0;
+              cached->checked_frame = UINT64_MAX;
+              cached->dynamic = ++cached->drops >= kMaxCacheDrops;
+            }
           }
         }
       } else if (cached->copy && CacheCheckDue(cached->checked_frame)) {
