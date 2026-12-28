@@ -163,6 +163,8 @@ REXCVAR_DEFINE_BOOL(banjo_deko3d_precise_depth_resolve, false, "Banjo/Enhancemen
 REXCVAR_DEFINE_BOOL(banjo_deko3d_lazy_depth_resolve, false, "Banjo/Enhancements",
                     "deko3d renderer: with precise depth resolve, a depth target is decompressed right before "
                     "something reads it");
+REXCVAR_DEFINE_BOOL(deko3d_perf_gpu_cuts, true, "GTA4/Deko3D",
+                    "Enable depth handover and precise/lazy depth resolve to cut GPU resolve/decompress work.");
 // sa2-nx (2026-10-20): off by default. With it, SA2's draws in Ryujinx sampled every texture as if at its smallest mip
 // (each surface one flat colour: Sonic's quills beige, the roads grey) while the generic variant (the function read
 // at run time) is right; bisected over tools/deko3d_glsl_opt.py's passes: the alpha pass alone gives it, and only
@@ -1005,8 +1007,8 @@ bool Deko3DTrackedTargetWaitOn() { return REXCVAR_GET(banjo_deko3d_tracked_targe
 bool Deko3DTrackedReadWaitOn() { return REXCVAR_GET(banjo_deko3d_tracked_read_wait); }
 bool Deko3DLeanBarrierSkipOn() { return REXCVAR_GET(banjo_deko3d_lean_barrier_skip); }
 bool Deko3DTiledCacheOn() { return REXCVAR_GET(banjo_deko3d_tiled_cache); }
-bool Deko3DPreciseDepthResolveOn() { return REXCVAR_GET(banjo_deko3d_precise_depth_resolve); }
-bool Deko3DLazyDepthResolveOn() { return REXCVAR_GET(banjo_deko3d_lazy_depth_resolve); }
+bool Deko3DPreciseDepthResolveOn() { return REXCVAR_GET(banjo_deko3d_precise_depth_resolve) || REXCVAR_GET(deko3d_perf_gpu_cuts); }
+bool Deko3DLazyDepthResolveOn() { return REXCVAR_GET(banjo_deko3d_lazy_depth_resolve) || REXCVAR_GET(deko3d_perf_gpu_cuts); }
 bool Deko3DZcullOn() { return REXCVAR_GET(banjo_deko3d_zcull); }
 bool Deko3DBarrierMergeOn() { return REXCVAR_GET(banjo_deko3d_barrier_merge); }
 bool Deko3DBarrierLeanOn() { return REXCVAR_GET(banjo_deko3d_barrier_lean); }
@@ -1662,7 +1664,7 @@ void LatchTuning() {
   g_latched.draw_resolves = REXCVAR_GET(banjo_deko3d_draw_resolves);
   g_latched.resolve_skip = REXCVAR_GET(banjo_renut_resolve_skip);
   g_latched.depth_words_lazy = REXCVAR_GET(banjo_renut_depth_words_lazy);
-  g_latched.depth_handover = REXCVAR_GET(banjo_deko3d_depth_handover);
+  g_latched.depth_handover = REXCVAR_GET(banjo_deko3d_depth_handover) || REXCVAR_GET(deko3d_perf_gpu_cuts);
   g_latched.depth24 = REXCVAR_GET(banjo_deko3d_depth24);
   g_latched.push_constants = REXCVAR_GET(banjo_deko3d_push_constants);
   g_latched.kick_submit = REXCVAR_GET(banjo_deko3d_kick_submit);
