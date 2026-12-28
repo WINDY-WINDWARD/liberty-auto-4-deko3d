@@ -465,4 +465,46 @@ Built `gta4nx.nro` (sixth build):
 
 - Size: `48,810,817` bytes
 - SHA-256: `8757cde1071cf571bb29c0f794d119d2f4417f9c395c1304b6b15cea3eea5083`
-- `verify_repo.py` passed. Hardware result not yet recorded.
+- `verify_repo.py` passed.
+
+Hardware result for the sixth NRO (2026-12-28, unprofiled): driving windows
+(`< 28.5` fps, `n = 43` including menu/transition edges) averaged 17.70 real FPS
+(typical driving 15-20 real FPS; dips mostly around 12, one texture-eviction dip
+to 10.8 where `textures` phase jumped to 41.4 ms). LSFG showed about 27-35 fps.
+User confirmed floor no longer drops below about 12 and asked to keep
+optimizing. `cached streams` interval memo hits stayed 0 (each `CachedStream`
+already sets `proven_flush = g_flush_serial`, so `ExactHash` is only called for
+a copy once per interval). Render thread busy 26-44 ms a frame, GPU 43-61 ms.
+
+### Seventh and eighth builds (`1649ddb`, `414fe8e`)
+
+User reported black water in select places, black on red tail lights, and
+black cab-company windows, and clarified the artifacts were present in all
+runs rather than new in run 6. `deko3d_perf_gpu_cuts` (introduced in `2cb088f`
+before run 1) defaulted true and OR'd `depth_handover` (overriding `gta4.toml`'s
+`banjo_deko3d_depth_handover = false`), `precise_depth_resolve` and
+`lazy_depth_resolve` (both default false on `main`). Eighth build sets
+`deko3d_perf_gpu_cuts` default false and sets all four keys false in
+`config/gta4.toml` and deploy root keys, restoring `main`'s exact depth-resolve
+behavior. Also keeps `tiled_cache` off (`banjo_deko3d_tiled_cache` default false,
+`perf_menu.ini` `tiled_cache = 0`) after finding plume's binning flush only runs
+on `DkBarrier_Full`.
+
+Texture eviction changes (`1649ddb`, verified APPROVE): `kTextureDescriptorCount`
+raised from 8,192 to 16,384 (`DkResHandle` uses 20 bits for texture slot index,
+`u32 texture_indices` in `SharedConstants`, each `DkImageDescriptor` is 32 bytes),
+`kEvictPressureSlots` becomes 12,288 (working set measured about 6,170 slots).
+`AllocateTextureSlotLocked` uses a rotating `texture_slot_hint` (O(1) amortized
+instead of scanning 6,000+ slots per allocation). `banjo_deko3d_memory_budget_mb`
+raised 1024 -> 1152 and `banjo_renut_textures_reserve_mb` lowered 192 -> 128 so
+cold (120-frame idle) eviction only starts above 1024 MB of live deko3d blocks
+instead of 832 MB, with the 0.85 budget / 600-frame idle backstop still active
+and GPU-written resolve targets still protected by `banjo_renut_keep_gpu_written`.
+Note real free RAM in late driving was about 210-270 MB, which caps how far the
+block budget can be raised.
+
+Built `gta4nx.nro` (eighth build, commit `414fe8e`):
+
+- Size: `48,810,817` bytes
+- SHA-256: `2a64b5147307e7b2a216b6eca234212f2df63f5f30f425e6ab410c3361fe719f`
+- `verify_repo.py` passed, both verifier reviews APPROVE. Hardware result not yet recorded.
