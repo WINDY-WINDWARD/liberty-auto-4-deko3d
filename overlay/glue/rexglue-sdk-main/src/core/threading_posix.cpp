@@ -1666,6 +1666,17 @@ class PosixThread : public PosixConditionHandle<Thread> {
 
 thread_local PosixThread* current_thread_ = nullptr;
 
+#if defined(__SWITCH__)
+// The SDK sets the priority and core mask of other threads (threading_switch.cpp
+// maps pthread_t to a Horizon handle), so every thread registers its handle here.
+// The guard unregisters on every scope exit, including an exception from the start
+// routine.
+struct SwitchThreadRegGuard {
+  SwitchThreadRegGuard() { RexSwitchRegisterCurrentThread(); }
+  ~SwitchThreadRegGuard() { RexSwitchUnregisterCurrentThread(); }
+};
+#endif
+
 void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
 #if !REX_PLATFORM_ANDROID
   if (pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, nullptr) != 0) {
@@ -1697,14 +1708,10 @@ void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
   }
 
 #if defined(__SWITCH__)
-  // The SDK sets the priority and core mask of other threads (threading_switch.cpp
-  // maps pthread_t to a Horizon handle), so every thread registers its handle here.
-  RexSwitchRegisterCurrentThread();
+  // The guard registers this thread and unregisters it when the scope exits.
+  const SwitchThreadRegGuard reg_guard;
 #endif
   start_routine();
-#if defined(__SWITCH__)
-  RexSwitchUnregisterCurrentThread();
-#endif
 
   {
     std::unique_lock<std::mutex> lock(thread->handle_.state_mutex_);

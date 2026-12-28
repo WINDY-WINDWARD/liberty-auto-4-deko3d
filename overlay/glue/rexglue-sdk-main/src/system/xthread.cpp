@@ -73,12 +73,12 @@ REXCVAR_DEFINE_BOOL(switch_core3_strict, false, "Kernel",
 REXCVAR_DEFINE_UINT32(switch_core3_priority, 44u, "Kernel",
                       "Horizon priority for the core-3 thread (28-59, other values keep it unchanged)");
 // Switch v19: the host audio threads (XMA Decoder, Audio Worker) ran at 0x2B, above the
-// renderer (44/45) and the title's render thread (44): with all four cores busy in the city
+// renderer (44) and the title's render thread (44): with all four cores busy in the city
 // (sd_logs41-44: 355-377 % of 400 %) every audio wake-up preempted a render thread. Only 0x3B
 // is time-sliced on Horizon, so any value between the renderer and the guest band (45-58)
 // keeps audio ahead of the spinning guest threads while letting the render chain run first;
-// it still gets a core whenever a render thread blocks. 48 is the top of that band (below
-// render 44 and main 45); 43 keeps the v18 behaviour.
+// it still gets a core whenever a render thread blocks. The default is set to Horizon priority
+// 48 (less urgent than render 44 and main 45); 43 keeps the v18 behaviour.
 REXCVAR_DEFINE_UINT32(switch_audio_host_priority, 48u, "Kernel",
                       "Horizon priority of the XMA Decoder and Audio Worker threads (28-59; 48 = default, 43 = v18)");
 // Prefer core 3 (where the XAudio2 thread runs) for the host audio threads; they may still
@@ -128,6 +128,18 @@ std::atomic<uint32_t> g_others_mask{0xE};
 std::atomic<int> g_others_pref{2};
 
 /*
+ * Threads owned by the host keep the core and the priority their owner set: the layout must not
+ * move or reprioritize the kernel's workers or the audio threads.
+ */
+bool SwitchLayoutSkips(const char* name) {
+  if (name == nullptr) {
+    return false;
+  }
+  return std::strncmp(name, "Kernel", 6) == 0 || std::strncmp(name, "Audio Worker", 12) == 0 ||
+         std::strncmp(name, "XMA Decoder", 11) == 0;
+}
+
+/*
  * Applies the layout to one thread. `h` is its Horizon handle (REX_SWITCH_INVALID_HANDLE skips it);
  * `is_self` is the calling thread, which uses CUR_THREAD_HANDLE. Returns whether the core mask was
  * accepted. It touches no XThread, so it is safe with the registry mutex held.
@@ -136,26 +148,29 @@ bool SwitchApplyCoreLayout(RexSwitchHandle h, bool is_main, const char* name, bo
   if (!is_self && h == REX_SWITCH_INVALID_HANDLE) {
     return false;
   }
+  if (SwitchLayoutSkips(name)) {
+    return false;  // the kernel's workers and the host audio threads stay put
+  }
   const Handle handle = is_self ? CUR_THREAD_HANDLE : static_cast<Handle>(h);
   if (is_main) {
-    // The title's main thread: alone on its core, at 45 (ahead of the render thread's 44), with
-    // its yields turned into short sleeps (see RexSwitchMarkRaisedGuestThread).
+    // The title's main thread: alone on its core, with its yields turned into short sleeps (see
+    // RexSwitchMarkRaisedGuestThread). Render 44, main 45 by default.
     const int core = g_main_core.load(std::memory_order_relaxed);
     const bool moved = R_SUCCEEDED(svcSetThreadCoreMask(handle, s32(core), u64(1) << core));
-    svcSetThreadPriority(handle, 45);
-    if (is_self) {
-      RexSwitchMarkRaisedGuestThread();
+    const int mp = int(REXCVAR_GET(switch_main_thread_priority));
+    if (mp >= 28 && mp <= 59) {
+      svcSetThreadPriority(handle, u32(mp));
+      if (is_self) {
+        RexSwitchMarkRaisedGuestThread();
+      }
     }
     return moved;
-  }
-  if (name != nullptr && std::strncmp(name, "Kernel", 6) == 0) {
-    return false;  // the kernel's own workers (Kernel File IO, Kernel Host Tasks) stay put
   }
   const bool moved = R_SUCCEEDED(svcSetThreadCoreMask(
       handle, s32(g_others_pref.load(std::memory_order_relaxed)),
       u64(g_others_mask.load(std::memory_order_relaxed))));
-  // A host thread more urgent than 48 (audio, the mixer) is lowered to 48: behind the render
-  // thread (44) and the main thread (45). 0x3B (59) workers stay in the time-sliced band.
+  // A host thread more urgent than 48 is set to Horizon priority 48: less urgent than render 44
+  // and main 45. 0x3B (59) workers stay in the time-sliced band.
   s32 prio = 0;
   if (R_SUCCEEDED(svcGetThreadPriority(&prio, handle)) && prio < 48) {
     svcSetThreadPriority(handle, 48);
@@ -174,15 +189,40 @@ bool SwitchApplyCoreLayout(RexSwitchHandle h, bool is_main, const char* name, bo
 extern "C" uint32_t RexSetGuestThreadCoreLayout(int main_core, uint32_t others_mask,
                                                 int others_preferred) {
 #if REX_PLATFORM_SWITCH
+  // Only the cores in the process core mask are valid: the kernel refuses any other mask.
+  uint32_t pm = uint32_t(RexSwitchProcessCoreMask()) & 0xFu;
+  if (!pm) {
+    pm = 0xFu;
+  }
   if (main_core < 0 || main_core > 3) {
     main_core = 0;
+  }
+  if ((pm & (1u << main_core)) == 0) {
+    for (int c = 0; c < 4; ++c) {
+      if (pm & (1u << c)) {
+        main_core = c;
+        break;
+      }
+    }
   }
   if (others_preferred < 0 || others_preferred > 3) {
     others_preferred = 2;
   }
   others_mask &= 0xFu;
-  if (others_mask == 0u) {
-    others_mask = 0xEu;
+  others_mask &= pm;
+  if (!others_mask) {
+    others_mask = pm & ~u32(1u << main_core);
+  }
+  if (!others_mask) {
+    others_mask = pm;
+  }
+  if ((others_mask & (1u << others_preferred)) == 0) {
+    for (int c = 0; c < 4; ++c) {
+      if (others_mask & (1u << c)) {
+        others_preferred = c;
+        break;
+      }
+    }
   }
   g_main_core.store(main_core, std::memory_order_relaxed);
   g_others_pref.store(others_preferred, std::memory_order_relaxed);
@@ -194,7 +234,7 @@ extern "C" uint32_t RexSetGuestThreadCoreLayout(int main_core, uint32_t others_m
   const pthread_t self = pthread_self();
   for (const SwitchGuestThreadRecord& rec : g_switch_threads) {
     const bool is_self = pthread_equal(rec.pt, self) != 0;
-    const bool is_main = rec.is_main || is_self;
+    const bool is_main = rec.is_main;
     if (SwitchApplyCoreLayout(RexSwitchHandleFor(rec.pt), is_main, rec.name, is_self)) {
       ++moved;
     }
