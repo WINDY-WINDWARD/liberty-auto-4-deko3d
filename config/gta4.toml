@@ -30,17 +30,18 @@ gta4_audio_reverb = false
 # for the native Vulkan renderer only and stays native here.
 gta4_native_upscaler = "native"
 
-# Optional LSFG-Deko3D frame generation. Needs a cache prepared from your own
-# Lossless Scaling DLL; see docs/INSTALL.md.
+# LSFG-Deko3D frame generation is on at boot by default (mode 1 = x2, target 30 -> 60).
+# Needs a cache prepared from your own Lossless Scaling DLL; see docs/INSTALL.md.
 # Live mode is controlled by Ultrahand (perf_menu.ini) or by
 # deko3d_lsfg_boot_mode at startup. deko3d_lsfg_mode is a legacy key that the
-# bridge no longer reads; it stays 0 (off). Boot mode 0 is off, 1-3 are modes.
-deko3d_lsfg_mode = 0
-# deko3d_lsfg_boot_mode = 0
+# bridge no longer reads.
+deko3d_lsfg_mode = 1
+deko3d_lsfg_boot_mode = 1
 # deko3d_lsfg_performance = true
 # deko3d_lsfg_flow = 4
-# Generator height, upscaled to the display size on present (default 480).
-# deko3d_lsfg_max_height = 480
+# Generator height, upscaled to 1280x720 on present with Blit (default 540).
+# Quarter flow (1/4) rejects heights below 500, and the bridge floors values to 500.
+deko3d_lsfg_max_height = 540
 # deko3d_perf_gpu_cuts = true
 
 input_xbox_layout = true

@@ -54,10 +54,10 @@ REXCVAR_DEFINE_INT32(deko3d_lsfg_flow, 4, "GTA4/Deko3D",
 REXCVAR_DEFINE_STRING(deko3d_lsfg_folder, "sdmc:/config/lsfg", "GTA4/Deko3D",
                       "Shared LSFG shader cache root (<folder>/Cache/Deko3D/{Performance,Quality}); "
                       "falls back to sdmc:/switch/gta4nx/lsfg/Cache.");
-REXCVAR_DEFINE_INT32(deko3d_lsfg_max_height, 480, "GTA4/Deko3D",
-                     "Maximum internal height for LSFG optical flow/generation.")
+REXCVAR_DEFINE_INT32(deko3d_lsfg_max_height, 540, "GTA4/Deko3D",
+                     "Maximum internal height for LSFG optical flow/generation (quarter flow needs >= 500).")
     .range(360, 1080);
-REXCVAR_DEFINE_INT32(deko3d_lsfg_boot_mode, 0, "GTA4/Deko3D",
+REXCVAR_DEFINE_INT32(deko3d_lsfg_boot_mode, 1, "GTA4/Deko3D",
                      "Boot LSFG mode before perf_menu.ini overrides it (0 = off, 1-3 = modes).")
     .range(0, 3);
 
@@ -754,7 +754,12 @@ void SubmitFrame(plume::Deko3DSwapChain* swap, const DkImage& real) {
     if (was_inactive && st.gen) st.gen->Reset();
   }
   const DkImageFormat format = swap->textures[0]->format;
-  const uint32_t max_h = uint32_t(REXCVAR_GET(deko3d_lsfg_max_height));
+  uint32_t max_h = uint32_t(REXCVAR_GET(deko3d_lsfg_max_height));
+  // At quarter flow (1/4), gh below 500 makes an LSFG image extent round down to zero in backend::accept
+  // ("an output extent the chain rounds away to nothing"), which drops LSFG to real frames only.
+  // evaluate() extents are monotonic in output height, and gh = 500 passes for both chains, so >= 500 always fits.
+  if (max_h < 500u)
+    max_h = 500u;
   uint32_t gw = ow, gh = oh;
   if (gh > max_h) {
     gw = (ow * max_h / oh) & ~1u;

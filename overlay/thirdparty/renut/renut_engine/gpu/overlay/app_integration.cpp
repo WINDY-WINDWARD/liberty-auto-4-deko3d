@@ -188,6 +188,7 @@ void PollPerfMenu() {
     rex::cvar::SetFlagByName("deko3d_lsfg_performance", lsfg_quality ? "true" : "false");
     last_applied.lsfg_quality = lsfg_quality;
   }
+  // Bridge clamps below 500 up to 500 because quarter flow rejects smaller heights.
   if (lsfg_max_height >= 360 && lsfg_max_height <= 1080 &&
       lsfg_max_height != last_applied.lsfg_max_height) {
     rex::cvar::SetFlagByName("deko3d_lsfg_max_height", std::to_string(lsfg_max_height));

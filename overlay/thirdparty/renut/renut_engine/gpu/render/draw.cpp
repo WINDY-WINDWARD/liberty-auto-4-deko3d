@@ -981,18 +981,25 @@ struct ExactJobPool {
   size_t head = 0;
   std::atomic<size_t> outstanding{0};  // queued jobs not yet moved into a worker batch
   std::atomic<int> worker_counter{0};
+  int sleepers = 0;  // workers inside cv.wait, guarded by mutex
 
   void WorkerLoop() {
     const int wid = worker_counter.fetch_add(1, std::memory_order_relaxed);
-    (void)RexSwitchSetCurrentThreadPriorityOk(0x3B);  // 59: guest time-sliced band, below main (45) and render (44)
+    // 46: preempts guest worker threads (48, 59) so an interval's hashes finish before the next kick;
+    // still below guest main (45) and host render (44).
+    (void)RexSwitchSetCurrentThreadPriorityOk(0x2E);
     (void)RexSwitchSetCurrentThreadCore(wid == 0 ? 2 : 3);  // preferred core only: keeps full process mask
     std::vector<std::shared_ptr<ExactHashJob>> batch;
     for (;;) {
       {
         std::unique_lock<std::mutex> lock(mutex);
-        cv.wait(lock, [this] { return head < queue.size(); });
+        if (head >= queue.size()) {
+          ++sleepers;
+          cv.wait(lock, [this] { return head < queue.size(); });
+          --sleepers;
+        }
         const size_t avail = queue.size() - head;
-        const size_t n = avail < 32u ? avail : 32u;
+        const size_t n = avail < 64u ? avail : 64u;
         for (size_t i = 0; i < n; ++i)
           batch.push_back(std::move(queue[head + i]));
         head += n;
@@ -1015,12 +1022,15 @@ struct ExactJobPool {
   }
 
   void Submit(const std::shared_ptr<ExactHashJob> &job) {
+    bool notify = false;
     {
       std::lock_guard<std::mutex> lock(mutex);
       queue.push_back(job);
       outstanding.fetch_add(1, std::memory_order_relaxed);
+      notify = sleepers > 0;
     }
-    cv.notify_one();
+    if (notify)
+      cv.notify_one();
   }
 };
 
