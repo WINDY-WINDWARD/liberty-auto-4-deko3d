@@ -163,8 +163,9 @@ REXCVAR_DEFINE_BOOL(banjo_deko3d_precise_depth_resolve, false, "Banjo/Enhancemen
 REXCVAR_DEFINE_BOOL(banjo_deko3d_lazy_depth_resolve, false, "Banjo/Enhancements",
                     "deko3d renderer: with precise depth resolve, a depth target is decompressed right before "
                     "something reads it");
-REXCVAR_DEFINE_BOOL(deko3d_perf_gpu_cuts, true, "GTA4/Deko3D",
-                    "Enable depth handover and precise/lazy depth resolve to cut GPU resolve/decompress work.");
+REXCVAR_DEFINE_BOOL(deko3d_perf_gpu_cuts, false, "GTA4/Deko3D",
+                    "Override depth handover and precise/lazy depth resolve on (default false: keep GTA IV's stock "
+                    "depth resolve settings, which avoid black water/reflection/window reads).");
 // sa2-nx (2026-10-20): off by default. With it, SA2's draws in Ryujinx sampled every texture as if at its smallest mip
 // (each surface one flat colour: Sonic's quills beige, the roads grey) while the generic variant (the function read
 // at run time) is right; bisected over tools/deko3d_glsl_opt.py's passes: the alpha pass alone gives it, and only
