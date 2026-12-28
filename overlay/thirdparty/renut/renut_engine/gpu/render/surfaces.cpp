@@ -37,9 +37,9 @@ REXCVAR_DEFINE_BOOL(sa2_renut_dock_resolution, true, "SA2/Renderer",
                     "renut_resolution");
 
 REXCVAR_DEFINE_STRING(renut_resolution, "720p", "Nuts&Bolts/Graphics",
-                      "Internal render resolution, by its height: 480p, 720p (the game's own), "
-                      "1080p, 1440p or 4K (2160 lines). Applies from the next frame.")
-    .allowed({"480p", "720p", "1080p", "1440p", "4K"});
+                      "Internal render resolution, by its height: 480p, 540p, 720p (the game's own), "
+                      "1080p or 4K (2160 lines). Applies from the next frame.")
+    .allowed({"480p", "540p", "720p", "1080p", "4K"});
 // sa2-nx (2026-10-20, the user's request: MSAA for the final build, 2x): SA2 makes every render target single-sample,
 // so Renut's multisampling (N&B's targets are multisampled: banjo-nx's resolves, depth resolves and readbacks of them)
 // never ran. The game's single-sample targets get this many samples on the host, as the native renderer's sa2_msaa did;
@@ -278,10 +278,10 @@ RenderScale ResolutionScale() {
 void LatchResolutionScaleLocked() {
   LatchGraphicsOptionsLocked();
   const std::string resolution = REXCVAR_GET(renut_resolution);
-  // Codes of RenderScale.
+  // Codes of RenderScale. 3 is 3/4 (540p), the former 1440p slot.
   RenderScale scale{resolution == "480p"    ? 1u
+                    : resolution == "540p"  ? 3u
                     : resolution == "1080p" ? 2u
-                    : resolution == "1440p" ? 3u
                     : resolution == "4K"    ? 4u
                                             : 0u};
   // sa2-nx (2026-10-20, 1.0.3.1): the console's mode picks the resolution (sa2_renut_dock_resolution).
@@ -295,7 +295,7 @@ void LatchResolutionScaleLocked() {
       static bool logged = false;
       if (!logged) {
         logged = true;
-        RGPU_WARN("sa2_render_height_{} = {} is not one of 480, 720, 1080, 1440, 2160: 720 (1280x720)",
+        RGPU_WARN("sa2_render_height_{} = {} is not one of 480, 540, 720, 1080, 2160: 720 (1280x720)",
                   docked ? "docked" : "handheld", height);
       }
       mode = {};

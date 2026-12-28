@@ -12,16 +12,18 @@ namespace renut::gpu {
 
 // Host pixels per guest pixel of a render target, and of what resolves from
 // it, as one of a fixed set of ratios: the render resolutions
-// (renut_resolution: 1x, 480p, 1080p, 1440p, 4K) and the targets that render
+// (renut_resolution: 1x, 480p, 540p, 1080p, 4K) and the targets that render
 // finer than the rest (graphics_options.h: shadow maps at 4x, ambient
 // occlusion at twice the resolution: 4/3, 6x). Code 0 is 1x, the scale of all
 // content that is not rendered (guest textures). Shaders get the code in the
 // descriptor index (kResolutionScaleShift) and have the same factors
 // (renutTextureScale in shader_common.h).
+// Code 3 is 3/4 (540p internal render, added for GTA IV): 1440p is not used
+// on this port and its old 2x slot is what 540p needs to fit the 3-bit code.
 struct RenderScale {
   static constexpr uint32_t kCount = 8;
-  static constexpr uint32_t kNumerators[kCount] = {1, 2, 3, 2, 3, 4, 6, 4};
-  static constexpr uint32_t kDenominators[kCount] = {1, 3, 2, 1, 1, 1, 1, 3};
+  static constexpr uint32_t kNumerators[kCount] = {1, 2, 3, 3, 3, 4, 6, 4};
+  static constexpr uint32_t kDenominators[kCount] = {1, 3, 2, 4, 1, 1, 1, 3};
 
   uint32_t code = 0;
 

@@ -553,3 +553,46 @@ Built `gta4nx.nro` (ninth build, commit `5c9839f`):
 - Size: `48,810,817` bytes
 - SHA-256: `88e5ed16709fd407f16a08654cd8b8296784bb4c7d7904caca17efcfa4895c31`
 - `verify_repo.py` passed, verifier APPROVE. Hardware result not yet recorded.
+
+### Tenth build (`perf-30-real-fps`, built 2026-12-29)
+
+Changes:
+- Guest CPU: `non_argument_as_local = true` (r0, r2, r11, r12 and f0
+  as C++ locals). 27 functions that read one of those registers before
+  writing it are marked `share_registers`; the six strong
+  `switch_audio_fast.cpp` overrides are marked `sync_registers`.
+  `scripts/codegen_config.py` applies both sets to `gta4_config.toml` and
+  `scripts/check_generated_locals.py` rejects a codegen output with a local
+  read before write. The overlay `context.cpp` keeps non-argument registers
+  in ctx for sharing/hooked functions and copies caller locals into ctx
+  around those calls. `REX_FUNC` also adds `__restrict` to `base`.
+  Generated source is 1.1 MB smaller; the ELF is 67,608,984 bytes (run 9
+  was 69,036,136). Non-argument ctx accesses fell from 1,116,373 to 528.
+- GPU: scale-free deko3d GLSL package for 540p internal render (960x540).
+  `RenderScale` code 3 changes from 2x (1440p) to 3/4 (540p) and
+  `shader_common.h renutTextureScale` maps code 3 to 0.75. The package is
+  built without the `scale1` and `fragscale` passes (1,435 shaders, 0 uam
+  check failures; `deko3d_glsl.bin` 1,362,488 bytes). `prepare_inputs.py`
+  now builds this package. Default `gta4_renut_render_height = 540`; live
+  `render_height` key in `perf_menu.ini` (480/540/720/1080). The first boot
+  recompiles the cached variants for the new shader keys at startup
+  precompile; old `deko3d_shaders.bin` records stay untouched.
+- Keeps run 8 clean depth behavior: `banjo_deko3d_precise_depth_resolve =
+  false` (run 9 change reverted, no gain), `deko3d_perf_gpu_cuts = false`,
+  `depth_handover = false`, `lazy_depth_resolve = false`, `tiled_cache =
+  false`. Reverts run 9 guest-worker core mask `0xF` to `0xD`.
+- PGO: CMake options `GTA4NX_PGO_GENERATE`, `GTA4NX_PGO_USE`,
+  `GTA4NX_PGO_PREFIX_PATH`; `__gcov_dump()` in `ExitProcess`, exit request
+  handling, and every 60 s in `switch_perf.cpp` under `GTA4NX_PGO`. These
+  are off in the measured build.
+
+Built `gta4nx.nro` (tenth build):
+
+- Size: `47,381,313` bytes
+- SHA-256: `b126dbd5b3899378b2c98bf13d8f931e10cbcbcebcec6ebf6f9c40e4580b979c`
+- `deko3d_glsl.bin`: 1,362,488 bytes, SHA-256
+  `4fb17110cc30900a40279e007d5606d9691573c630f7f21d295ae79416f72eb5`
+- `gta4.toml`: 2,567 bytes, SHA-256
+  `c09c893a57b98556a58a9cd4642896ce72f19036aeb67d8af98f4ea1be4e8e72`
+- `verify_repo.py` passed. Hardware result not yet recorded (Switch offline at
+  build time; deploy and test in the morning on charger).

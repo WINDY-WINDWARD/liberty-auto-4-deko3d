@@ -18,6 +18,10 @@
 
 #include "rex/ui/switch_saltynx.h"
 
+#if defined(GTA4NX_PGO)
+extern "C" void __gcov_dump(void);
+#endif
+
 namespace rex::ui {
 
 namespace {
@@ -163,6 +167,10 @@ void SwitchWindowedAppContext::OnAppletHook(int hook_type) {
       break;
     case AppletHookType_OnExitRequest:
       REXLOG_INFO("Switch: exit requested");
+#if defined(GTA4NX_PGO)
+      // The Home menu's Close request: dump before teardown can be cut short.
+      __gcov_dump();
+#endif
       break;
     default:
       break;

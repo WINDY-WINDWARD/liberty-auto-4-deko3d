@@ -379,6 +379,45 @@ elseif(REXGLUE_PLATFORM_SWITCH)
         REX_FUSED_VMADDFP=1
     )
 
+    # Optional GCC profile-guided optimisation for the Switch NRO.
+    # Generate (console writes flat .gcda files under the SD directory, eventually
+    # flushed by windowed_app_main_switch.cpp and switch_perf.cpp):
+    #   -DGTA4NX_PGO_GENERATE=ON -DGTA4NX_PGO_DIR=sdmc:/switch/gta4nx/pgo
+    #   -DGTA4NX_PGO_PREFIX_PATH=<build dir with trailing slash>
+    # Then release from the same relative object paths with the pulled .gcda
+    # files copied to <dir>, using that build's own prefix path:
+    #   -DGTA4NX_PGO_USE=<dir> -DGTA4NX_PGO_PREFIX_PATH=<build dir with trailing slash>
+    option(GTA4NX_PGO_GENERATE "Instrument gta4nx for PGO (.gcda on the console)" OFF)
+    set(GTA4NX_PGO_DIR "" CACHE STRING "Switch/SD directory for generated .gcda files")
+    set(GTA4NX_PGO_PREFIX_PATH "" CACHE STRING "Source path prefix (with trailing slash) to strip from .gcda names")
+    set(GTA4NX_PGO_USE "" CACHE STRING "Directory tree of .gcda files for -fprofile-use")
+    if(GTA4NX_PGO_GENERATE)
+        target_compile_definitions(gta4nx PRIVATE GTA4NX_PGO=1)
+        # The exit/applet hooks and the periodic dump live in these libraries.
+        if(TARGET rexui)
+            target_compile_definitions(rexui PRIVATE GTA4NX_PGO=1)
+        endif()
+        if(TARGET rexglue_switch_startup)
+            target_compile_definitions(rexglue_switch_startup PRIVATE GTA4NX_PGO=1)
+        endif()
+        if(GTA4NX_PGO_DIR)
+            target_compile_options(gta4nx PRIVATE "-fprofile-generate=${GTA4NX_PGO_DIR}" -fprofile-update=atomic)
+            target_link_options(gta4nx PRIVATE "-fprofile-generate=${GTA4NX_PGO_DIR}")
+        else()
+            target_compile_options(gta4nx PRIVATE -fprofile-generate -fprofile-update=atomic)
+            target_link_options(gta4nx PRIVATE -fprofile-generate)
+        endif()
+        if(GTA4NX_PGO_PREFIX_PATH)
+            target_compile_options(gta4nx PRIVATE "-fprofile-prefix-path=${GTA4NX_PGO_PREFIX_PATH}")
+        endif()
+    endif()
+    if(GTA4NX_PGO_USE)
+        target_compile_options(gta4nx PRIVATE "-fprofile-use=${GTA4NX_PGO_USE}" -fprofile-correction)
+        if(GTA4NX_PGO_PREFIX_PATH)
+            target_compile_options(gta4nx PRIVATE "-fprofile-prefix-path=${GTA4NX_PGO_PREFIX_PATH}")
+        endif()
+    endif()
+
     target_link_libraries(gta4nx PRIVATE
         rex::runtime
         xxHash::xxhash

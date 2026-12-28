@@ -24,11 +24,15 @@ banjo_deko3d_depth_compression = true
 banjo_deko3d_vs_outputs = true
 banjo_deko3d_depth_handover = false
 deko3d_perf_gpu_cuts = false
-banjo_deko3d_precise_depth_resolve = true
+banjo_deko3d_precise_depth_resolve = false
 banjo_deko3d_lazy_depth_resolve = false
 banjo_deko3d_barrier_merge = true
 banjo_deko3d_barrier_lean = true
 gta4_draw_distance_scale = 0.8
+# Internal scene resolution in lines (540 = 960x540, 720 = 1280x720). The
+# scale-free deko3d shader package makes scale 3/4 (540p) available; the
+# present and LSFG upscale to 1280x720. Live value: perf_menu.ini render_height.
+gta4_renut_render_height = 540
 
 # Gameplay defaults.
 gta4_audio_reverb = false

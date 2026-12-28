@@ -65,6 +65,10 @@ extern "C" int rex_gta4_native_profile_start();
 #include "rex/ui/switch_saltynx.h"
 #include "rex/ui/switch_sysclk.h"
 
+#if defined(GTA4NX_PGO)
+extern "C" void __gcov_dump(void);
+#endif
+
 extern "C" {
 void _start(void);
 /* rexglue log folder, ending in '/' (switch_crash_hooks.c). */
@@ -1042,6 +1046,17 @@ void ProfilerMain(void*) {
     }
 
     const u64 now = armGetSystemTick();
+#if defined(GTA4NX_PGO)
+    // PGO build: write the profile (.gcda) every 60 s, so data survives a
+    // forced close or power-off after the user stops testing.
+    {
+      static u64 last_pgo_dump = 0;
+      if (now - last_pgo_dump >= 60ull * tick_freq) {
+        last_pgo_dump = now;
+        __gcov_dump();
+      }
+    }
+#endif
     // Once per second, FPS and resolution for the overlay (the profile report runs every 10 s).
     overlay.Paso(now, tick_freq, true);
     // Once per second, commit stderr (rex_stderr.log, the log mirror) to the

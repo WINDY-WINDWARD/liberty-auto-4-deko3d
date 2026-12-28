@@ -153,7 +153,8 @@ void PollPerfMenu() {
   if (!f)
     return;
   int fps_overlay = -1, lsfg_mode = -1, lsfg_quality = -1, lsfg_max_height = -1,
-      gpu_profile = -1, tiled_cache = -1, data_only_inv = -1, vs_input_mask = -1;
+      gpu_profile = -1, tiled_cache = -1, data_only_inv = -1, vs_input_mask = -1,
+      render_height = -1;
   double draw_distance = -1.0;
   char buf[256];
   bool in_perf = true;  // Flat key=value files without a section also count.
@@ -190,11 +191,14 @@ void PollPerfMenu() {
       vs_input_mask = ParsePerfInt(value, true);
     else if (key == "draw_distance")
       draw_distance = ParsePerfDouble(value);
+    else if (key == "render_height")
+      render_height = ParsePerfInt(value, false);
   }
   std::fclose(f);
   static struct {
     int fps_overlay = -1, lsfg_mode = -1, lsfg_quality = -1, lsfg_max_height = -1,
-        gpu_profile = -1, tiled_cache = -1, data_only_inv = -1, vs_input_mask = -1;
+        gpu_profile = -1, tiled_cache = -1, data_only_inv = -1, vs_input_mask = -1,
+        render_height = -1;
     double draw_distance = -1.0;
   } last_applied;
   if ((fps_overlay == 0 || fps_overlay == 1) && fps_overlay != last_applied.fps_overlay) {
@@ -237,6 +241,11 @@ void PollPerfMenu() {
   if (draw_distance >= 0.25 && draw_distance <= 2.0 && draw_distance != last_applied.draw_distance) {
     rex::cvar::SetFlagByName("gta4_draw_distance_scale", std::to_string(draw_distance));
     last_applied.draw_distance = draw_distance;
+  }
+  if ((render_height == 480 || render_height == 540 || render_height == 720 || render_height == 1080) &&
+      render_height != last_applied.render_height) {
+    rex::cvar::SetFlagByName("gta4_renut_render_height", std::to_string(render_height));
+    last_applied.render_height = render_height;
   }
 }
 

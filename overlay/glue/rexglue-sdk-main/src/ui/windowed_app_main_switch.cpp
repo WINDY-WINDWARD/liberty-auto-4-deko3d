@@ -35,6 +35,10 @@ NX_NORETURN void __libnx_exit(int rc);
 Result romfsMountSelf(const char* name);
 }
 
+#if defined(GTA4NX_PGO)
+extern "C" void __gcov_dump(void);
+#endif
+
 namespace {
 
 // Returning from main is not a clean exit for this runtime on Switch. libnx
@@ -57,6 +61,10 @@ namespace {
 // that path after closing the services, without returning to hbloader.
 [[noreturn]] void ExitProcess(int result) {
   REXLOG_INFO("Switch: exiting process ({})", result);
+#if defined(GTA4NX_PGO)
+  // Write the GCC profile counters to the SD (.gcda) before the process ends.
+  __gcov_dump();
+#endif
   rex::FlushLogging();
   std::fflush(nullptr);
   __nx_applet_exit_mode = 1;

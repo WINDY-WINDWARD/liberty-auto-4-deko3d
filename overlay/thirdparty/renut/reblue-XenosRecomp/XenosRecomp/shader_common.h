@@ -253,14 +253,15 @@ uint renutDescriptor(uint resourceDescriptorIndex)
 }
 
 // Host texels per guest texel, by the host's RenderScale code (render_scale.h): 1x, 2/3 (480p),
-// 1.5 (1080p), 2 (1440p), 3 (4K), 4, 6 and 4/3 (shadow maps and ambient occlusion rendered finer).
+// 1.5 (1080p), 0.75 (540p, the former 1440p slot), 3 (4K), 4, 6 and 4/3 (shadow maps and ambient
+// occlusion rendered finer).
 float renutTextureScale(uint resourceDescriptorIndex)
 {
     const uint code = (resourceDescriptorIndex >> RENUT_RESOLUTION_SCALE_SHIFT) & 7u;
     // banjo-nx: select(), not a chain of ?: (a branch each; the code is the descriptor's, known only at run time).
     return select(code == 1u, 2.0 / 3.0,
            select(code == 2u, 1.5,
-           select(code == 3u, 2.0,
+           select(code == 3u, 0.75,
            select(code == 4u, 3.0,
            select(code == 5u, 4.0,
            select(code == 6u, 6.0,

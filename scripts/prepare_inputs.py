@@ -229,6 +229,9 @@ def main():
     for name in ('gta4_manifest.toml', 'gta4_config.toml'):
         shutil.copy2(os.path.join(upstream, 'glue', 'rexglue-sdk-main', 'gta4-recomp', name),
                      os.path.join(stage, name))
+    stage_cfg = os.path.join(stage, 'gta4_config.toml')
+    run([sys.executable, os.path.join(REPO, 'scripts', 'codegen_config.py'), stage_cfg, stage_cfg])
+    shutil.copy2(stage_cfg, os.path.join(upstream, 'glue', 'rexglue-sdk-main', 'gta4-recomp', 'gta4_config.toml'))
     run([os.path.join(tools, 'rexglue'), 'codegen', 'gta4_manifest.toml'], cwd=stage,
         log_path=os.path.join(state, 'codegen.log'))
     generated = os.path.join(recomp, 'generated')
@@ -236,6 +239,10 @@ def main():
     shutil.copytree(os.path.join(stage, 'generated'), generated)
     if not os.path.isfile(os.path.join(generated, 'sources.cmake')):
         raise SystemExit('codegen did not produce generated/sources.cmake')
+    check = subprocess.run([sys.executable, os.path.join(REPO, 'scripts', 'check_generated_locals.py'), generated],
+                           text=True)
+    if check.returncode != 0:
+        raise SystemExit('generated local register check failed')
 
     log('Apply Switch codegen fixes and optimizations')
     run(['git', '-C', upstream, 'apply', '--whitespace=nowarn',
@@ -282,8 +289,15 @@ def main():
          '--spirv', spirv, '--out', deko, '--jobs', str(a.jobs), '--no-uam',
          '--spirv-cross', os.path.join(tools, 'spirv-cross')],
         log_path=os.path.join(state, 'deko3d_shaders.log'))
+    # GTA IV renders below 720p internal (540p: RenderScale code 3, shader_common.h
+    # renutTextureScale 0.75). Leave scale1/fragscale off so the shaders keep the
+    # runtime resolution scale and the package reports PackageScales() true.
+    glsl_passes = ('alpha,tess,bonerow,vszero,vsout,pszero,pred,predmul,sext,bool01,sel,'
+                   'alphamask,earlyhoist,ifmerge,dowhile,selsame,deadcomp,guardsel,lightbranch,'
+                   'nullps,txq,earlyz,gpr32,bonesel,aw4')
     run([sys.executable, os.path.join(tools_py, 'deko3d_glsl_opt.py'),
          '--in', os.path.join(deko, 'glsl'), '--out', os.path.join(deko, 'glsl_opt'),
+         '--passes', glsl_passes,
          '--check', '--jobs', str(a.jobs), '--uam', os.path.join(tools, 'uam')],
         log_path=os.path.join(state, 'deko3d_glsl_opt.log'))
     dest = ensure_dir(os.path.join(recomp, 'renut_shaders'))
