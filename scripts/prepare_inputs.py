@@ -255,6 +255,8 @@ def main():
                        text=True)
     if p.returncode != 0:
         raise SystemExit('generated-code optimization failed')
+    log('Apply Switch store-card marks to the generated code')
+    run([sys.executable, os.path.join(REPO, 'scripts', 'store_cards_generated.py'), generated])
     print(f'   generated files: {len(os.listdir(generated))}', flush=True)
 
     log('Extract shader containers from the user files')

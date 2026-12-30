@@ -27,6 +27,8 @@ namespace renut::gpu {
 // reading and clearing its cards as the vertex copies' proof does; and the current interval (one per kick).
 bool GuestRangeCardsClean(const u8 *data, size_t bytes, uint64_t proven);
 uint64_t CardsInterval();
+// Mark a guest texture range dirty after a CPU write (D3D lock or Unlock).
+void MarkTextureCardsDirty(uint32_t page, uint32_t size);
 
 struct DrawCall {
   u32 primitive = 0;  // D3DPRIMITIVETYPE (Xenos primitive type)

@@ -551,6 +551,10 @@ std::atomic<uint64_t> g_exact_repeat{0}, g_exact_repeat_bytes{0}, g_kicks{0}, g_
 std::atomic<uint64_t> g_exact_memo{0}, g_exact_memo_bytes{0};
 // banjo-nx (2026-10-19): banjo_renut_store_cards' checks.
 std::atomic<uint64_t> g_cards_clean{0}, g_cards_clean_bytes{0}, g_cards_dirty{0}, g_cards_missed{0};
+std::atomic<uint64_t> g_live_exact_checks{0}, g_live_exact_bytes{0}, g_live_exact_stale{0};
+std::atomic<uint64_t> g_live_cards_clean{0}, g_live_cards_clean_bytes{0}, g_live_cards_dirty{0}, g_live_cards_missed{0};
+std::atomic<uint64_t> g_live_streams{0}, g_live_index_ranges{0}, g_live_cache_bytes{0}, g_live_pool_bytes{0};
+std::atomic<bool> g_store_cards_verify{false};
 std::atomic<uint64_t> g_tex_cards[4], g_tex_cards_bytes{0};  // proven, hashed, re-uploads saved, changed (verify)
 std::atomic<uint64_t> g_kind_depth_only{0}, g_kind_depth_plain{0}, g_kind_nothing{0}, g_kind_partial{0};
 std::atomic<uint64_t> g_depth_only_draws{0};  // banjo_gpu_depth_only (package 28)
@@ -756,6 +760,9 @@ void StatsGameFrame() {
   const uint64_t exact_checks = g_exact_checks.exchange(0, std::memory_order_relaxed);
   const uint64_t exact_bytes = g_exact_bytes.exchange(0, std::memory_order_relaxed);
   const uint64_t exact_stale = g_exact_stale.exchange(0, std::memory_order_relaxed);
+  g_live_exact_checks.fetch_add(exact_checks, std::memory_order_relaxed);
+  g_live_exact_bytes.fetch_add(exact_bytes, std::memory_order_relaxed);
+  g_live_exact_stale.fetch_add(exact_stale, std::memory_order_relaxed);
   const uint64_t late_stale = g_late_stale.exchange(0, std::memory_order_relaxed);
   const uint64_t exact_repeat = g_exact_repeat.exchange(0, std::memory_order_relaxed);
   const uint64_t exact_repeat_bytes = g_exact_repeat_bytes.exchange(0, std::memory_order_relaxed);
@@ -805,17 +812,21 @@ void StatsGameFrame() {
     const uint64_t clean_bytes = g_cards_clean_bytes.exchange(0, std::memory_order_relaxed);
     const uint64_t dirty = g_cards_dirty.exchange(0, std::memory_order_relaxed);
     const uint64_t missed = g_cards_missed.exchange(0, std::memory_order_relaxed);
+    g_live_cards_clean.fetch_add(clean, std::memory_order_relaxed);
+    g_live_cards_clean_bytes.fetch_add(clean_bytes, std::memory_order_relaxed);
+    g_live_cards_dirty.fetch_add(dirty, std::memory_order_relaxed);
+    g_live_cards_missed.fetch_add(missed, std::memory_order_relaxed);
     REXLOG_INFO("[renut] store cards: {} copies proven by their cards ({:.1f} MB not hashed), {} with a page written "
                 "(hashed){} (banjo_renut_store_cards); textures: {} checks proven, {} hashed, {} dynamic re-uploads "
                 "not made ({:.1f} MB not read){}",
                 clean, double(clean_bytes) / double(1u << 20), dirty,
-                g_latched.store_cards_verify ? fmt::format("; verify: {} changed under clean cards", missed)
-                                             : std::string(),
+                StoreCardsVerifyOn() ? fmt::format("; verify: {} changed under clean cards", missed)
+                                     : std::string(),
                 g_tex_cards[0].exchange(0, std::memory_order_relaxed),
                 g_tex_cards[1].exchange(0, std::memory_order_relaxed),
                 g_tex_cards[2].exchange(0, std::memory_order_relaxed),
                 double(g_tex_cards_bytes.exchange(0, std::memory_order_relaxed)) / double(1u << 20),
-                g_latched.store_cards_verify
+                StoreCardsVerifyOn()
                     ? fmt::format("; verify: {} textures changed under clean cards",
                                   g_tex_cards[3].exchange(0, std::memory_order_relaxed))
                     : std::string());
@@ -1160,6 +1171,30 @@ void CountCards(uint64_t bytes, bool clean) {
 }
 
 void CountCardsMissed(uint64_t) { Bump(g_cards_missed, 1); }
+
+LiveCounters GetLiveCounters() {
+  LiveCounters c;
+  c.exact_checks = g_live_exact_checks.load(std::memory_order_relaxed) + g_exact_checks.load(std::memory_order_relaxed);
+  c.exact_bytes = g_live_exact_bytes.load(std::memory_order_relaxed) + g_exact_bytes.load(std::memory_order_relaxed);
+  c.exact_stale = g_live_exact_stale.load(std::memory_order_relaxed) + g_exact_stale.load(std::memory_order_relaxed);
+  c.cards_clean = g_live_cards_clean.load(std::memory_order_relaxed) + g_cards_clean.load(std::memory_order_relaxed);
+  c.cards_clean_bytes =
+      g_live_cards_clean_bytes.load(std::memory_order_relaxed) + g_cards_clean_bytes.load(std::memory_order_relaxed);
+  c.cards_dirty = g_live_cards_dirty.load(std::memory_order_relaxed) + g_cards_dirty.load(std::memory_order_relaxed);
+  c.cards_missed = g_live_cards_missed.load(std::memory_order_relaxed) + g_cards_missed.load(std::memory_order_relaxed);
+  c.streams = g_live_streams.load(std::memory_order_relaxed);
+  c.index_ranges = g_live_index_ranges.load(std::memory_order_relaxed);
+  c.cache_bytes = g_live_cache_bytes.load(std::memory_order_relaxed);
+  c.pool_bytes = g_live_pool_bytes.load(std::memory_order_relaxed);
+  return c;
+}
+
+void SetLiveCacheStats(uint64_t streams, uint64_t index_ranges, uint64_t cache_bytes, uint64_t pool_bytes) {
+  g_live_streams.store(streams, std::memory_order_relaxed);
+  g_live_index_ranges.store(index_ranges, std::memory_order_relaxed);
+  g_live_cache_bytes.store(cache_bytes, std::memory_order_relaxed);
+  g_live_pool_bytes.store(pool_bytes, std::memory_order_relaxed);
+}
 
 void CountTextureCards(uint64_t bytes, int what) {
   Bump(g_tex_cards[what], 1);
@@ -1691,7 +1726,12 @@ void LatchTuning() {
   g_latched.cpu_memos = REXCVAR_GET(banjo_renut_cpu_memos);
   g_latched.store_cards = REXCVAR_GET(banjo_renut_store_cards) && g_banjo_store_cards;
   g_latched.store_cards_verify = g_latched.store_cards && REXCVAR_GET(banjo_renut_store_cards_verify);
+  g_store_cards_verify.store(g_latched.store_cards_verify, std::memory_order_relaxed);
   g_latched_ready.store(true, std::memory_order_release);
+}
+
+void SetStoreCardsVerify(bool on) {
+  g_store_cards_verify.store(on && g_latched.store_cards, std::memory_order_relaxed);
 }
 
 }  // namespace banjo::renut_gpu

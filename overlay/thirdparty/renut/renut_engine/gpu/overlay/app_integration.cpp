@@ -32,6 +32,8 @@
 // Guest frames the game has presented (gta4_renut_compat.cpp, incremented on
 // every guest D3DDevice_Swap).
 extern std::atomic<uint64_t> g_sa2_game_frames;
+// Live telemetry/control agent on TCP 5001 (gta4_live_agent.cpp).
+extern "C" void Gta4LiveAgentEnsureStarted(void);
 
 namespace renut::gpu {
 
@@ -144,6 +146,7 @@ double ParsePerfDouble(const std::string &v) {
 // calling pump thread and applies the changed, validated keys. No thread is
 // created. A missing file is ignored silently.
 void PollPerfMenu() {
+  Gta4LiveAgentEnsureStarted();
   static std::chrono::steady_clock::time_point next_poll{};
   const auto now = std::chrono::steady_clock::now();
   if (now < next_poll)
@@ -154,8 +157,8 @@ void PollPerfMenu() {
     return;
   int fps_overlay = -1, lsfg_mode = -1, lsfg_quality = -1, lsfg_max_height = -1,
       gpu_profile = -1, tiled_cache = -1, data_only_inv = -1, vs_input_mask = -1,
-      render_height = -1;
-  double draw_distance = -1.0;
+      render_height = -1, aniso = -1, post_high = -1;
+  double draw_distance = -1.0, far_clip = -1.0;
   char buf[256];
   bool in_perf = true;  // Flat key=value files without a section also count.
   while (std::fgets(buf, sizeof buf, f)) {
@@ -191,15 +194,21 @@ void PollPerfMenu() {
       vs_input_mask = ParsePerfInt(value, true);
     else if (key == "draw_distance")
       draw_distance = ParsePerfDouble(value);
+    else if (key == "far_clip")
+      far_clip = ParsePerfDouble(value);
     else if (key == "render_height")
       render_height = ParsePerfInt(value, false);
+    else if (key == "aniso")
+      aniso = ParsePerfInt(value, false);
+    else if (key == "post_high")
+      post_high = ParsePerfInt(value, true);
   }
   std::fclose(f);
   static struct {
     int fps_overlay = -1, lsfg_mode = -1, lsfg_quality = -1, lsfg_max_height = -1,
         gpu_profile = -1, tiled_cache = -1, data_only_inv = -1, vs_input_mask = -1,
-        render_height = -1;
-    double draw_distance = -1.0;
+        render_height = -1, aniso = -1, post_high = -1;
+    double draw_distance = -1.0, far_clip = -1.0;
   } last_applied;
   if ((fps_overlay == 0 || fps_overlay == 1) && fps_overlay != last_applied.fps_overlay) {
     rex::cvar::SetFlagByName("gta4_fps_overlay", fps_overlay ? "true" : "false");
@@ -242,10 +251,25 @@ void PollPerfMenu() {
     rex::cvar::SetFlagByName("gta4_draw_distance_scale", std::to_string(draw_distance));
     last_applied.draw_distance = draw_distance;
   }
+  if ((far_clip == 0.0 || (far_clip >= 100.0 && far_clip <= 10000.0)) &&
+      far_clip != last_applied.far_clip) {
+    rex::cvar::SetFlagByName("gta4_far_clip_max", std::to_string(far_clip));
+    last_applied.far_clip = far_clip;
+  }
   if ((render_height == 480 || render_height == 540 || render_height == 720 || render_height == 1080) &&
       render_height != last_applied.render_height) {
     rex::cvar::SetFlagByName("gta4_renut_render_height", std::to_string(render_height));
     last_applied.render_height = render_height;
+  }
+  if ((aniso == 1 || aniso == 2 || aniso == 4 || aniso == 8 || aniso == 16) &&
+      aniso != last_applied.aniso) {
+    rex::cvar::SetFlagByName("renut_anisotropic_filtering",
+                             aniso == 1 ? "Game" : std::to_string(aniso) + "x");
+    last_applied.aniso = aniso;
+  }
+  if ((post_high == 0 || post_high == 1) && post_high != last_applied.post_high) {
+    rex::cvar::SetFlagByName("renut_post_process_precision", post_high ? "High" : "Game");
+    last_applied.post_high = post_high;
   }
 }
 

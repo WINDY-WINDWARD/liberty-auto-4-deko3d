@@ -67,7 +67,9 @@ static void* ArenaBacking(size_t n) {
 #define kArenaFirstSegBytes ((uintptr_t)1792 * 1024 * 1024)
 #include "switch_big_arena.inc"
 
-enum { kArenaMinPlain = 256 * 1024, kArenaMinAligned = 64 * 1024 };
+/* GTA IV: 64 KB+ blocks go to the big arena. The game's 65 KB deferred draw
+ * buffers otherwise fail in a fragmented small heap while the arena is free. */
+enum { kArenaMinPlain = 64 * 1024, kArenaMinAligned = 64 * 1024 };
 
 enum {
   kGranule = 16,    /* MALLOC_ALIGNMENT on AArch64 */

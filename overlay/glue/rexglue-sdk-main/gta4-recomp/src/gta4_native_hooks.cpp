@@ -4814,7 +4814,9 @@ extern "C" void sub_822CC388(PPCContext& ctx, uint8_t* base) {
   __imp__sub_822CC388(ctx, base);
   if (IsNativeMode() && cycle && REXCVAR_GET(gta4_modern_shaders))
     StoreU32(base, cycle + 68, std::bit_cast<uint32_t>(4500.0f));
-  if (IsNativeMode() && cycle) {
+  if (cycle) {
+    // The cvar caps the world far clip. Renut uses the same guest timecycle,
+    // so the clamp also reduces scene traversal and draws there.
     const double limit = REXCVAR_GET(gta4_far_clip_max);
     if (limit >= 100.0) {
       const float far_clip = std::bit_cast<float>(LoadU32(base, cycle + 68));

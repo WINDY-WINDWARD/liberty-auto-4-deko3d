@@ -26,6 +26,7 @@
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
+#include <rex/system/xmemory.h>
 
 /*
  * Small static-read caches for GTA IV on the Switch SD card.
@@ -38,17 +39,19 @@
  *   is read once and the request is served from it. The next small reads in
  *   the same block are hits. Disables itself if the access pattern turns out
  *   to be random (no hit after kBlockAutoOffFills fills).
- * - Exact-range cache (rex_io_small_ranges_mb): for requests too large for
- *   the block path, keyed by path + offset + size. The pattern proven in the
- *   GTA V port.
+ * - Exact-range cache (rex_io_small_ranges_mb): for requests from 16 KB up to
+ *   2 MB, keyed by path + offset + size. Only the repeated dialogue/ambient
+ *   audio RPFs are cached (speech, scripted speech, streamed vehicles, script,
+ *   police scanner). Radio/cutscene streams are sequential and would only
+ *   evict those hot chunks. The observed speech working set is about 35 MB.
  *
  * Both only cache read-only files, and neither holds its lock during a disk
  * read.
  */
 REXCVAR_DEFINE_INT32(rex_io_block_cache_mb, 64, "Filesystem",
                      "Read-ahead block cache (64 KB blocks) for small read-only reads, in MB (0 = off).");
-REXCVAR_DEFINE_INT32(rex_io_small_ranges_mb, 8, "Filesystem",
-                     "Exact-range RAM cache for small read-only reads (16 KB to 256 KB), in MB (0 = off).");
+REXCVAR_DEFINE_INT32(rex_io_small_ranges_mb, 128, "Filesystem",
+                     "Exact-range RAM cache for repeated audio RPF chunks (16 KB to 2 MB), in MB (0 = off).");
 
 namespace {
 
@@ -83,7 +86,7 @@ void ReportCaches() {
   const uint64_t sm = g_small_misses.exchange(0);
   if (bh + bm + sh + sm) {
     REXLOG_INFO(
-        "[io] cache 10s: block hits={} misses={} ({:.0f}% hit, {} KB held) small hits={} "
+        "[io] cache 10s: block hits={} misses={} ({:.0f}% hit, {} KB held) range hits={} "
         "misses={} ({:.0f}% hit, {} KB held)",
         bh, bm, bh + bm ? 100.0 * double(bh) / double(bh + bm) : 0.0, BlockBytesHeld() / 1024, sh,
         sm, sh + sm ? 100.0 * double(sh) / double(sh + sm) : 0.0, SmallBytesHeld() / 1024);
@@ -264,7 +267,7 @@ bool ReadThroughBlockCache(rex::filesystem::FileHandle* handle, const std::strin
 // --- exact-range cache ---------------------------------------------------
 
 constexpr size_t kSmallRangeMinBytes = kBlockMaxRequest + 1;
-constexpr size_t kSmallRangeMaxBytes = 256 * 1024;
+constexpr size_t kSmallRangeMaxBytes = 2 * 1024 * 1024;
 
 struct SmallRangeKey {
   std::string path;
@@ -308,9 +311,20 @@ size_t SmallBytesHeld() {
   return s.bytes;
 }
 
-bool EligibleSmallRange(size_t request) {
+bool IsRepeatedAudioRpf(const std::string& path) {
+  const size_t slash = path.find_last_of("\\/");
+  const std::string_view name = slash == std::string::npos
+                                    ? std::string_view(path)
+                                    : std::string_view(path).substr(slash + 1);
+  return name == "speech.rpf" || name == "scripted_speech.rpf" ||
+         name == "streamed_vehicles.rpf" || name == "script_mission.rpf" ||
+         name == "script_ambient.rpf" || name == "police_scanner.rpf" ||
+         name == "general.rpf";
+}
+
+bool EligibleSmallRange(const std::string& path, size_t request) {
   return REXCVAR_GET(rex_io_small_ranges_mb) > 0 && request >= kSmallRangeMinBytes &&
-         request <= kSmallRangeMaxBytes;
+         request <= kSmallRangeMaxBytes && IsRepeatedAudioRpf(path);
 }
 
 std::shared_ptr<const std::vector<uint8_t>> SearchSmallRange(const std::string& path,
@@ -394,14 +408,18 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
   if (read_only && entry() && request) {
     const std::string& path = entry()->path();
     if (ReadThroughBlockCache(file_handle_.get(), path, buffer, byte_offset, out_bytes_read)) {
+      if (*out_bytes_read)
+        rex::memory::MarkStoreCardsHost(buffer.data(), *out_bytes_read);
       ReportCaches();
       return X_STATUS_SUCCESS;
     }
-    if (EligibleSmallRange(request)) {
+    if (EligibleSmallRange(path, request)) {
       if (auto data = SearchSmallRange(path, byte_offset, uint32_t(request))) {
         const size_t n = std::min(data->size(), request);
         std::memcpy(buffer.data(), data->data(), n);
         *out_bytes_read = n;
+        if (n)
+          rex::memory::MarkStoreCardsHost(buffer.data(), n);
         g_small_hits.fetch_add(1, std::memory_order_relaxed);
         ReportCaches();
         return X_STATUS_SUCCESS;
@@ -409,7 +427,9 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
       g_small_misses.fetch_add(1, std::memory_order_relaxed);
     }
     if (file_handle_->Read(byte_offset, buffer.data(), request, out_bytes_read)) {
-      if (*out_bytes_read && EligibleSmallRange(request)) {
+      if (*out_bytes_read)
+        rex::memory::MarkStoreCardsHost(buffer.data(), *out_bytes_read);
+      if (*out_bytes_read && EligibleSmallRange(path, request)) {
         SaveSmallRange(path, byte_offset, uint32_t(request), buffer.data(), *out_bytes_read);
       }
       ReportCaches();
@@ -420,6 +440,8 @@ X_STATUS HostPathFile::ReadSync(std::span<uint8_t> buffer, size_t byte_offset,
   }
 
   if (file_handle_->Read(byte_offset, buffer.data(), request, out_bytes_read)) {
+    if (*out_bytes_read)
+      rex::memory::MarkStoreCardsHost(buffer.data(), *out_bytes_read);
     return X_STATUS_SUCCESS;
   } else {
     return X_STATUS_END_OF_FILE;

@@ -17,8 +17,9 @@ gta4_scenario_ped_density_scale = 1.0
 # Keep exact stream validation and the proven deko3d tuning.
 banjo_renut_exact_streams = true
 banjo_deko3d_tiled_cache = false
-banjo_deko3d_memory_budget_mb = 1152
-banjo_renut_textures_reserve_mb = 128
+# Leave 128 MB of host headroom for the stream cache and the game heap.
+banjo_deko3d_memory_budget_mb = 896
+banjo_renut_textures_reserve_mb = 224
 banjo_deko3d_zcull = true
 banjo_deko3d_depth_compression = true
 banjo_deko3d_vs_outputs = true
@@ -33,6 +34,12 @@ gta4_draw_distance_scale = 0.8
 # scale-free deko3d shader package makes scale 3/4 (540p) available; the
 # present and LSFG upscale to 1280x720. Live value: perf_menu.ini render_height.
 gta4_renut_render_height = 540
+# Quality at 540p: sharp oblique textures and 16-bit post buffers.
+renut_anisotropic_filtering = "8x"
+renut_post_process_precision = "High"
+# Exact-range RAM cache for repeated audio RPF reads up to 2 MB (speech,
+# scripted speech and vehicle audio). Radio streams are excluded on purpose.
+rex_io_small_ranges_mb = 128
 
 # Gameplay defaults.
 gta4_audio_reverb = false
@@ -63,6 +70,14 @@ log_flush_interval = 5
 gta4_trace_aspect = false
 gta4_trace_font_selection = false
 renut_memory_report = 0.0
+
+# Store cards from generated-code marks and host file, CRT and lock/unlock marks:
+# 4 KB texture pages and 64-byte stream line cards.
+banjo_renut_store_cards = true
+banjo_renut_store_cards_verify = false
+# Production defaults: diagnostics stay off until explicitly enabled.
+renut_gpu_profile = 0.0
+banjo_renut_diag_gpu_shaders = false
 
 [input_p1]
 a = ""

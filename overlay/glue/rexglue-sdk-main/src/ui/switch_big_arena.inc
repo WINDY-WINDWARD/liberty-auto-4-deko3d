@@ -40,6 +40,12 @@ static int g_next;
 static ArenaSlot g_tab[kArenaHash];
 static atomic_ullong g_arena_used, g_arena_reserved;
 
+/* GTA IV has a 2.6 GB process heap, not the 3.08 GB sd_logs19 heap. Reserve
+ * 1.25 GB for big blocks so the small-block heap keeps enough contiguous
+ * room, and route 64 KB+ blocks to the arena so an exhausted small heap
+ * cannot fail them while hundreds of MB stay free in the arena. */
+#define GTA4_ARENA_FIRST_SEG_BYTES ((uintptr_t)1280 * 1024 * 1024)
+
 static inline uintptr_t RoundUp(uintptr_t v, uintptr_t a) { return (v + a - 1) & ~(a - 1); }
 
 static inline unsigned HashOf(uintptr_t p) {
@@ -158,7 +164,7 @@ static void* ArenaAlloc(size_t want, size_t align) {
      * 64 MB, or whatever smaller hole still fits the request (down to 4 MB). */
     const uintptr_t need = RoundUp(n + align, 64 << 10);
     uintptr_t seg = need > kArenaSegBytes ? need : kArenaSegBytes;
-    if (g_nseg == 0 && seg < kArenaFirstSegBytes) seg = kArenaFirstSegBytes;
+    if (g_nseg == 0 && seg < GTA4_ARENA_FIRST_SEG_BYTES) seg = GTA4_ARENA_FIRST_SEG_BYTES;
     void* base = ArenaBacking(seg);
     while (!base && seg > need && seg > kArenaMinSegBytes) {
       seg /= 2;

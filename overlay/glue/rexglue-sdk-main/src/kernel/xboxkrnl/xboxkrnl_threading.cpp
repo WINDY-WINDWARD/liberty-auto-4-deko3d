@@ -50,6 +50,10 @@ REXCVAR_DEFINE_UINT32(kernel_spinlock_spins, 64, "Kernel",
                       "Rounds a contended guest spinlock waits on the CPU (watching the lock "
                       "word) before it starts giving up its time slice; 0 yields at once");
 
+namespace rex::thread {
+void SpinWaitYield();
+}
+
 namespace rex::kernel::xboxkrnl {
 using namespace rex::system;
 using rex::runtime::current_ppc_context;
@@ -1138,7 +1142,7 @@ uint32_t xeKeKfAcquireSpinLock(PPCContext* ctx, X_KSPINLOCK* lock, bool change_i
 #endif
       }
     } else {
-      rex::thread::MaybeYield();
+      rex::thread::SpinWaitYield();
     }
   } while (!rex::thread::atomic_cas(0u, self, &lock->prcb_of_owner.value));
   return old_irql;

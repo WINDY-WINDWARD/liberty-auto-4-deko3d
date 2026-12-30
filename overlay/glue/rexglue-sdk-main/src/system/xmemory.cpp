@@ -79,6 +79,17 @@ uint32_t get_page_count(uint32_t value, uint32_t page_size, uint32_t page_size_s
  * this.
  */
 
+extern "C" {
+alignas(64) u8 rex_store_cards[0x100000] = {};
+alignas(64) uint16_t rex_store_lines[0x800000] = {};
+}
+u8* g_store_cards = rex_store_cards;
+u8* g_guest_window_base = nullptr;
+
+extern "C" void rex_cards_mark_(uint32_t guest_address, uint32_t bytes) {
+  MarkStoreCardsAt(g_store_cards, guest_address, bytes);
+}
+
 static memory::Memory* active_memory_ = nullptr;
 
 void CrashDump() {
@@ -129,6 +140,7 @@ Memory::~Memory() {
 
   virtual_membase_ = nullptr;
   physical_membase_ = nullptr;
+  g_guest_window_base = nullptr;
 }
 
 bool Memory::Initialize() {
@@ -186,6 +198,7 @@ bool Memory::Initialize() {
 #endif
   virtual_membase_ = mapping_base_;
   physical_membase_ = mapping_base_ + 0x100000000ull;
+  g_guest_window_base = virtual_membase_;
   REXSYS_INFO("Guest memory arena mapped: virtual base 0x{:016X}, physical base 0x{:016X}",
               reinterpret_cast<uintptr_t>(virtual_membase_),
               reinterpret_cast<uintptr_t>(physical_membase_));
@@ -485,14 +498,17 @@ uint32_t Memory::GetPhysicalAddress(uint32_t address) const {
 }
 
 void Memory::Zero(uint32_t address, uint32_t size) {
+  MarkStoreCards(address, size);
   std::memset(TranslateVirtual(address), 0, size);
 }
 
 void Memory::Fill(uint32_t address, uint32_t size, uint8_t value) {
+  MarkStoreCards(address, size);
   std::memset(TranslateVirtual(address), value, size);
 }
 
 void Memory::Copy(uint32_t dest, uint32_t src, uint32_t size) {
+  MarkStoreCards(dest, size);
   uint8_t* pdest = TranslateVirtual(dest);
   const uint8_t* psrc = TranslateVirtual(src);
   std::memcpy(pdest, psrc, size);
@@ -2071,6 +2087,9 @@ bool PhysicalHeap::TriggerCallbacks(std::unique_lock<std::recursive_mutex> globa
   if (length == 0) {
     return false;
   }
+  // A host write of physical memory (file read, decommit, release) marks the
+  // same store cards as a guest store (GTA IV store-card write tracking).
+  MarkStoreCards(virtual_address, length);
 
   uint32_t system_page_first = (heap_relative_address + host_address_offset()) / system_page_size_;
   uint32_t system_page_last =

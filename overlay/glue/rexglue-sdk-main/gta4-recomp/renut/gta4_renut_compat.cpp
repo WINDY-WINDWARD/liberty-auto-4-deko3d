@@ -47,9 +47,11 @@ REXCVAR_DEFINE_INT32(gta4_renut_render_height, 720, "GTA IV",
 
 std::atomic<uint64_t> g_sa2_game_frames{0};
 
-// GTA IV's generated code does not mark store cards (sa2-nx's tools/store_cards.py pass is not run here, and this SDK
-// keeps no card table): banjo_renut_store_cards stays off, Renut hashes its cached copies.
-extern "C" const bool g_banjo_store_cards = false;
+// The generated code marks the store cards for guest stores outside the stack,
+// and host file reads, CRT memory hooks and UnlockResource mark them too
+// (xmemory.cpp). The cards cover the 4 KB texture pages and the 64-byte stream
+// line cards, so Renut uses them to prove clean cached copies without hashing.
+extern "C" const bool g_banjo_store_cards = true;
 
 #if !REX_PLATFORM_SWITCH
 // The Switch profiler's counters (frame_stats.cpp counts the render thread's frames): no-ops on the PC, as sa2-nx's

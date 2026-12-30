@@ -118,8 +118,10 @@ inline bool CpuMemosOn() { return Latch().cpu_memos; }
 // (tools/store_cards.py) instead of a hash at every kick; on only when the generated code marks them.
 inline bool StoreCardsOn() { return Latch().store_cards; }
 // banjo_renut_store_cards_verify (PC test): every copy the cards prove is hashed as well; a difference names a writer of
-// guest memory that marks no card.
-inline bool StoreCardsVerifyOn() { return Latch().store_cards_verify; }
+// guest memory that marks no card. The live console toggle changes it without a restart.
+extern std::atomic<bool> g_store_cards_verify;
+void SetStoreCardsVerify(bool on);
+inline bool StoreCardsVerifyOn() { return Latch().store_cards && g_store_cards_verify.load(std::memory_order_relaxed); }
 void CountCards(uint64_t bytes, bool clean);
 void CountCardsMissed(uint64_t bytes);
 // banjo-nx (2026-10-19, render-thread proposal 1): texture checks answered by the cards (bytes not hashed), hashed,
@@ -183,6 +185,14 @@ class PhaseScope {
 // enhancement but the exact rule: no master switch. Counted for the [renut] report: checks, bytes hashed, stale copies
 // caught (and, with the key off, the ones Renut's background check found after the fact).
 inline bool ExactStreamsOn() { return Latch().exact_streams && g_ab_off.load(std::memory_order_relaxed) != 6; }
+// Live totals for the debug console (never reset): exact-stream hashes and store-card proofs.
+struct LiveCounters {
+  uint64_t exact_checks = 0, exact_bytes = 0, exact_stale = 0;
+  uint64_t cards_clean = 0, cards_clean_bytes = 0, cards_dirty = 0, cards_missed = 0;
+  uint64_t streams = 0, index_ranges = 0, cache_bytes = 0, pool_bytes = 0;
+};
+LiveCounters GetLiveCounters();
+void SetLiveCacheStats(uint64_t streams, uint64_t index_ranges, uint64_t cache_bytes, uint64_t pool_bytes);
 void CountExactCheck(uint64_t bytes, bool stale, bool repeat_in_frame);
 void CountKick();        // a KickOff reached the render thread (FlushVertexFillsLocked)
 void CountDrawKind(bool depth_only, bool depth_only_plain, bool writes_nothing, bool partial_mask);  // package 28

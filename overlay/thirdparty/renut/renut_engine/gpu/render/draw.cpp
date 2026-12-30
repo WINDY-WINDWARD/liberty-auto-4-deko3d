@@ -589,6 +589,13 @@ uint64_t g_stream_cache_frame = 0;
 // after which the game may learn the GPU is done with what the draws before read, and write those buffers again.
 // banjo_renut_exact_streams proves a cached copy once per interval between two of them.
 uint64_t g_flush_serial = 0;
+
+// Next interval, skipping multiples of 65536 so the 16-bit line-card serial is never zero.
+void AdvanceFlushSerial() {
+  do {
+    ++g_flush_serial;
+  } while ((g_flush_serial & 0xFFFFu) == 0);
+}
 // banjo-nx (package 28, banjo_renut_diag_resolve_trace): draws since the last change of targets.
 uint32_t g_trace_draws = 0;
 
@@ -845,11 +852,15 @@ uint32_t g_card_sample_count;
 
 bool LogLimited(uint32_t &counter, uint32_t limit);
 
-// The cards: the guest window's first MB (rex::memory::g_store_cards, a runtime variable this file cannot link to on
-// Windows, where the runtime is a DLL).
+// The cards: a 1 MB table of its own (rex::memory::rex_store_cards, a runtime variable this file cannot link to on
+// Windows, where the runtime is a DLL), not the guest window.
 u8 *StoreCards() {
-  static u8 *const cards = REX_KERNEL_MEMORY()->virtual_membase();
-  return cards;
+  return rex::memory::rex_store_cards;
+}
+
+// The exact line cards: one 16-bit entry per physical 64-byte line (zero: written since the last check).
+uint16_t *StoreLines() {
+  return rex::memory::rex_store_lines;
 }
 
 // The physical address of the guest memory at 'data' (a pointer into the raw physical view, or into the guest window at
@@ -860,7 +871,10 @@ u32 PhysicalOf(const u8 *data) {
   const uintptr_t raw = uintptr_t(data) - uintptr_t(physical);
   if (raw < 0x20000000u)
     return u32(raw);
-  const uint64_t window = uint64_t(uintptr_t(data) - uintptr_t(StoreCards()));
+  const u8 *const window_base = rex::memory::g_guest_window_base;
+  if (!window_base)
+    return UINT32_MAX;
+  const uint64_t window = uint64_t(uintptr_t(data) - uintptr_t(window_base));
   if (window >= 0x100000000ull)
     return UINT32_MAX;
   u32 va = u32(window);
@@ -877,7 +891,7 @@ bool PagesClean(const u8 *data, size_t bytes, uint64_t proven) {
   u8 *cards = StoreCards();
   const u32 offset = cards && bytes ? PhysicalOf(data) : UINT32_MAX;
   const bool diag = banjo::renut_gpu::StoreCardsVerifyOn();
-  if (offset == UINT32_MAX || bytes > 0x20000000u - offset) {
+  if (offset >= 0x20000000u || bytes > 0x20000000u - offset) {
     if (diag)
       ++g_card_diag[7 + 1];  // not physical memory
     return false;
@@ -923,6 +937,33 @@ bool PagesClean(const u8 *data, size_t bytes, uint64_t proven) {
   return clean;
 }
 
+// Whether no 64-byte physical line of the range at 'data' was written since interval 'proven', reading and clearing
+// the line cards. A zero entry means written since the last check. Each line holds the interval it was last found
+// written or clean in; the 16-bit difference to 'proven' is compared only within half the serial range, and a line
+// stamped in the same interval as the proof is dirty in it.
+bool StreamRangeCardsClean(const u8 *data, size_t bytes, uint64_t proven) {
+  if (proven == UINT64_MAX || g_flush_serial - proven >= 32768)
+    return false;
+  uint16_t *lines = StoreLines();
+  const u32 offset = lines && bytes ? PhysicalOf(data) : UINT32_MAX;
+  if (offset >= 0x20000000u || bytes > 0x20000000u - offset)
+    return false;
+  const uint16_t serial = uint16_t(g_flush_serial);
+  const uint16_t base = uint16_t(proven);
+  const u32 last = u32((uint64_t(offset) + bytes - 1) >> 6);
+  bool clean = true;
+  for (u32 line = offset >> 6; line <= last; ++line) {
+    uint16_t entry = __atomic_load_n(&lines[line], __ATOMIC_ACQUIRE);
+    if (!entry) {
+      __atomic_store_n(&lines[line], serial, __ATOMIC_RELAXED);
+      entry = serial;
+    }
+    if (int16_t(entry - base) >= 0)
+      clean = false;
+  }
+  return clean;
+}
+
 // The diagnostics' 10 s line (banjo_renut_tuning.cpp calls it in verify mode).
 extern "C" uint64_t RexStoreCardsHostBytes(int which);
 
@@ -931,7 +972,7 @@ extern "C" uint64_t RexStoreCardsHostBytes(int which);
 bool CardsProve(const u8 *data, size_t bytes, uint64_t proven, uint64_t hash) {
   if (!banjo::renut_gpu::StoreCardsOn())
     return false;
-  const bool clean = PagesClean(data, bytes, proven) && proven != UINT64_MAX;
+  const bool clean = StreamRangeCardsClean(data, bytes, proven) && proven != UINT64_MAX;
   if (clean && banjo::renut_gpu::StoreCardsVerifyOn() && banjo::renut_gpu::ContentHash64(data, bytes) != hash) {
     static uint32_t logged = 0;
     if (LogLimited(logged, 32)) {
@@ -2289,9 +2330,9 @@ bool CachedIndexDraw(const IndexKey &key, const DrawCall &call, Geometry &g) {
     if (c.proven_flush != g_flush_serial) {
       banjo::renut_gpu::PhaseScope exact_phase(banjo::renut_gpu::RenderPhase::ExactStreams);
       // banjo-nx (2026-10-17): banjo_renut_exact_streams, as for streams. A changed range is dropped and the draw reads
-      // it itself (TrackIndices hashes it again).
+      // it itself (TrackIndices hashes it again). The 64-byte line cards prove it clean without hashing.
       if (CardsProve(key.src, size_t(key.count) * (key.is32 ? 4 : 2), c.proven_flush, c.hash)) {
-        c.proven_flush = g_flush_serial;  // banjo-nx: banjo_renut_store_cards
+        c.proven_flush = g_flush_serial;
       } else {
         const bool same = ExactHash(key.src, size_t(key.count) * (key.is32 ? 4 : 2)) == c.hash;
         g_card_diag[7] += same && c.proven_flush != UINT64_MAX && banjo::renut_gpu::StoreCardsVerifyOn();
@@ -2797,9 +2838,10 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
         if (cached->proven_flush != g_flush_serial) {
           banjo::renut_gpu::PhaseScope exact_phase(banjo::renut_gpu::RenderPhase::ExactStreams);
           // banjo-nx (2026-10-17): banjo_renut_exact_streams. The copy's guest bytes hashed whole on its first use
-          // after each kick; changed, it is dropped and the stream converted below, as an uncached one.
+          // after each kick; changed, it is dropped and the stream converted below, as an uncached one. When no
+          // 64-byte line of the range was written since the copy was proven, the line cards prove it clean.
           if (CardsProve(key.guest, size_t(key.count) * key.stride, cached->proven_flush, cached->hash)) {
-            cached->proven_flush = g_flush_serial;  // banjo-nx: banjo_renut_store_cards
+            cached->proven_flush = g_flush_serial;
           } else {
             const bool same = ExactHash(key.guest, size_t(key.count) * key.stride) == cached->hash;
             g_card_diag[7] += same && cached->proven_flush != UINT64_MAX && banjo::renut_gpu::StoreCardsVerifyOn();
@@ -4057,7 +4099,7 @@ void FinishRecordingLocked(VideoState &) {
 
 void FlushVertexFillsLocked() {
   banjo::renut_gpu::PhaseScope phase(banjo::renut_gpu::RenderPhase::Fills);
-  ++g_flush_serial;  // banjo-nx: banjo_renut_exact_streams' intervals
+  AdvanceFlushSerial();  // banjo-nx: banjo_renut_exact_streams' intervals
   banjo::renut_gpu::CountKick();
   for (const PendingStreamFill &f : g_stream_fills) {
     ConvertVertices(f.stream, f.guest, f.stride, f.count, f.endian, f.host);
@@ -5311,12 +5353,8 @@ void CompleteMemExportsLocked(uint32_t slot) {
     for (const PendingExport &p : exports.pending) {
       if (u8 *guest = GuestPhysicalPtr<u8>(p.base)) {
         std::memcpy(guest, data + p.offset, p.size);
-        // banjo-nx: the store cards (sa2-nx: SA2's generated code marks them too since 2026-10-20).
-#if !THEFT4_RENUT_ENGINE
+        // banjo-nx: the store cards. GTA IV's generated code and the host CRT memory hooks mark them too.
         rex::memory::MarkStoreCardsAt(StoreCards(), 0xA0000000u + (p.base & 0x1FFFFFFFu), p.size);
-#endif
-        // theft4: this SDK (v0.9) keeps no store cards (the first MB of the guest window is guest memory here) and
-        // GTA IV's generated code marks none (g_banjo_store_cards false: banjo_renut_store_cards stays off).
       }
     }
     readback->unmap();
@@ -5326,7 +5364,7 @@ void CompleteMemExportsLocked(uint32_t slot) {
   RebuildExportGranules();
   // banjo-nx (2026-10-17): guest memory changed under the draws: cached copies are proven again
   // (banjo_renut_exact_streams), as after a kick.
-  ++g_flush_serial;
+  AdvanceFlushSerial();
 }
 
 } // namespace detail
@@ -5438,6 +5476,47 @@ void AdvanceStreamCacheFrameLocked() {
     DropCachedIndices(entry.second);
     return true;
   });
+  // The key maps hold every stream ever queued until it goes idle, including
+  // the ones that never get a copy (the copy cap is full). Cap their size so
+  // unique per-frame ranges cannot grow the host heap without limit.
+  constexpr size_t kMaxStreamEntries = 65536;
+  constexpr size_t kMaxIndexEntries = 32768;
+  if (g_stream_cache.size() > kMaxStreamEntries) {
+    std::vector<std::pair<uint64_t, StreamKey>> victims;
+    victims.reserve(g_stream_cache.size());
+    for (const auto &entry : g_stream_cache)
+      victims.emplace_back(entry.second.last_used, entry.first);
+    std::sort(victims.begin(), victims.end(),
+              [](const auto &a, const auto &b) { return a.first < b.first; });
+    const size_t goal = kMaxStreamEntries * 3 / 4;
+    for (size_t i = 0; i < victims.size() && g_stream_cache.size() > goal; ++i) {
+      auto it = g_stream_cache.find(victims[i].second);
+      if (it != g_stream_cache.end()) {
+        DropCachedCopy(it->second);
+        g_stream_cache.erase(it);
+      }
+    }
+    g_stream_memo.Clear();
+  }
+  if (g_index_cache.size() > kMaxIndexEntries) {
+    std::vector<std::pair<uint64_t, IndexKey>> victims;
+    victims.reserve(g_index_cache.size());
+    for (const auto &entry : g_index_cache)
+      victims.emplace_back(entry.second.last_used, entry.first);
+    std::sort(victims.begin(), victims.end(),
+              [](const auto &a, const auto &b) { return a.first < b.first; });
+    const size_t goal = kMaxIndexEntries * 3 / 4;
+    for (size_t i = 0; i < victims.size() && g_index_cache.size() > goal; ++i) {
+      auto it = g_index_cache.find(victims[i].second);
+      if (it != g_index_cache.end()) {
+        DropCachedIndices(it->second);
+        g_index_cache.erase(it);
+      }
+    }
+    g_index_memo.Clear();
+  }
+  banjo::renut_gpu::SetLiveCacheStats(g_stream_cache.size(), g_index_cache.size(), g_stream_cache_bytes,
+                                      g_copy_pool.Bytes());
 }
 
 StreamCacheMemory StreamCacheMemoryLocked() {
@@ -5446,6 +5525,7 @@ StreamCacheMemory StreamCacheMemoryLocked() {
   usage.cached_bytes = g_stream_cache_bytes;
   usage.streams = g_stream_cache.size();
   usage.index_ranges = g_index_cache.size();
+  banjo::renut_gpu::SetLiveCacheStats(usage.streams, usage.index_ranges, usage.cached_bytes, usage.pool_bytes);
   return usage;
 }
 
@@ -6549,6 +6629,12 @@ bool GuestRangeCardsClean(const u8 *data, size_t bytes, uint64_t proven) {
 
 uint64_t CardsInterval() {
   return g_flush_serial;
+}
+
+void MarkTextureCardsDirty(uint32_t page, uint32_t size) {
+  if (!page || !size)
+    return;
+  rex::memory::MarkStoreCardsAt(StoreCards(), 0xA0000000u + (page << 12), size);
 }
 
 // banjo-nx (GPU allocation stalls): the stream cache's chunks made before play (banjo_renut_stream_pool_chunks).

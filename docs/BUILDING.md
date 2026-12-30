@@ -166,9 +166,10 @@ codegen/        rexglue staging directory
 
 1. `xexp_patch.py`: applies TU8 and writes an uncompressed patched XEX2.
 2. `rexglue codegen`: generates C++ from the patched executable.
-3. `patches/generated-switch.patch` and `scripts/optimize_generated.py`:
-   apply Switch ABI fixes, direct-call optimization, loop barriers, and
-   prefetch hints.
+3. `patches/generated-switch.patch`, `scripts/optimize_generated.py`, and
+   `scripts/store_cards_generated.py`: apply Switch ABI fixes, direct-call
+   optimization, loop barriers, prefetch hints, and the store-card marks for
+   Renut's cached-stream write tracking.
 4. `XenosRecomp`: translates every shader container extracted from
    `common.rpf` and the patched executable.
 5. `deko3d_shaders.py`, `deko3d_glsl_opt.py`, `deko3d_shader_package.py`:

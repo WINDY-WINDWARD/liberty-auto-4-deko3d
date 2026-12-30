@@ -75,7 +75,8 @@ function(gta4_renut_gpu TARGET GENERATED_DIR)
         "${engine}/sa2_compat/frame_latency.cpp"
         "${engine}/sa2_compat/sa2_compat.cpp"
         "${engine}/gpu/sa2_renut_pacing.cpp"
-        "${GTA4_RENUT_DIR}/gta4_renut_compat.cpp")
+        "${GTA4_RENUT_DIR}/gta4_renut_compat.cpp"
+        "${GTA4_RENUT_DIR}/gta4_live_agent.cpp")
     target_include_directories(gta4_renut_gpu PRIVATE
         "${GTA4_RENUT_ROOT}"
         "${GTA4_RENUT_DIR}"

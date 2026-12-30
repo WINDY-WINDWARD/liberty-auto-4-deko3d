@@ -221,6 +221,19 @@ void MaybeYield() {
   __sync_synchronize();
 }
 
+void SpinWaitYield() {
+#if defined(__SWITCH__)
+  // A guest spinlock waiter can run at a higher Horizon priority than the lock
+  // owner (XAudio2 48 vs a guest worker 59). svcSleepThread(0) only yields to
+  // equal or higher priorities, so a real short sleep lets the owner run on
+  // this core and prevents a priority-inversion livelock.
+  RexSwitchSleepNs(50 * 1000);
+  __sync_synchronize();
+#else
+  MaybeYield();
+#endif
+}
+
 void SyncMemory() {
   __sync_synchronize();
 }

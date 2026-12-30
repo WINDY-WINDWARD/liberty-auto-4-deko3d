@@ -813,9 +813,17 @@ void ApplyUnlocksLocked() {
   for (u32 va : unlocked) {
     auto it = g_textures.find(va);
     if (it != g_textures.end() && it->second) {
-      it->second->unlocked = true;
-      it->second->unlock_frame = g_frame;
-      it->second->lock_driven = true;
+      HostTexture &t = *it->second;
+      t.unlocked = true;
+      t.unlock_frame = g_frame;
+      t.lock_driven = true;
+      // CPU writes through a D3D lock use guest code stores. Mark the
+      // locked texture's pages so texture cards stay exact without generated
+      // store hooks.
+      if (banjo::renut_gpu::StoreCardsOn() && t.sample_known) {
+        for (u32 i = 0; i < 2; ++i)
+          MarkTextureCardsDirty(t.sample_pages[i], t.sample_sizes[i]);
+      }
     }
   }
 }
